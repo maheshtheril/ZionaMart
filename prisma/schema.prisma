@@ -1,0 +1,183 @@
+// ZionaMart Multi-Tenant Storefront Schema (PostgreSQL / Neon)
+// Designed to stay cleanly compatible with ZionaPOS Tenant & Product models.
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider  = "postgresql"
+  url       = env("DATABASE_URL")
+  directUrl = env("DIRECT_URL")
+}
+
+enum OrderStatus {
+  PLACED
+  PACKING
+  OUT_FOR_DELIVERY
+  DELIVERED
+  CANCELLED
+}
+
+enum DeliveryMode {
+  EXPRESS
+  SLOT
+  PICKUP
+}
+
+enum PaymentMethod {
+  UPI
+  COD
+  KHATA
+}
+
+enum PaymentState {
+  PAID
+  PENDING_VERIFICATION
+  PAY_ON_DELIVERY
+  KHATA_CREDIT
+}
+
+model StoreTenant {
+  id                  String   @id
+  slug                String   @unique
+  zionaPosTenantId    String?
+  businessName        String
+  tagline             String
+  establishedYear     Int?
+  areaLabel           String
+  city                String
+  address             String
+  phone               String
+  whatsappNumber      String
+  upiId               String
+  serviceablePincodes String[]
+  accentColor         String   @default("#4d7c0f")
+  accentDarkColor     String   @default("#365314")
+  badgeText           String
+  expressMinutes      Int      @default(25)
+  freeDeliveryAbove   Int      @default(499)
+  deliveryFee         Int      @default(29)
+  minOrderAmount      Int      @default(149)
+  supportsKhata       Boolean  @default(false)
+  rating              Float    @default(4.8)
+  reviewCount         Int      @default(100)
+  isActive            Boolean  @default(true)
+  createdAt           DateTime @default(now())
+  updatedAt           DateTime @updatedAt
+
+  products GroceryProduct[]
+  orders   OnlineOrder[]
+
+  @@map("store_tenants")
+}
+
+model GroceryProduct {
+  id                String   @id
+  tenantId          String
+  zionaPosProductId String?
+  name              String
+  brand             String
+  category          String
+  subCategory       String?
+  barcode           String?
+  hsnCode           String   @default("0000")
+  baseUnit          String   @default("PCS")
+  altUnit           String?
+  conversionFactor  Float?
+  mrp               Float
+  sellingPrice      Float
+  gstRate           Float    @default(5)
+  currentStock      Float    @default(0)
+  isFeatured        Boolean  @default(false)
+  isOrganic         Boolean  @default(false)
+  isLooseItem       Boolean  @default(false)
+  searchKeywords    String[]
+  emoji             String   @default("🛒")
+  bgTint            String   @default("#f1f5f9")
+  isActive          Boolean  @default(true)
+  createdAt         DateTime @default(now())
+  updatedAt         DateTime @updatedAt
+
+  tenant   StoreTenant   @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  variants PackVariant[]
+
+  @@index([tenantId])
+  @@index([tenantId, category])
+  @@map("grocery_products")
+}
+
+model PackVariant {
+  id                 String @id
+  productId          String
+  label              String
+  quantityMultiplier Float  @default(1)
+  mrp                Float
+  sellingPrice       Float
+  stockCount         Int    @default(0)
+  sortOrder          Int    @default(0)
+
+  product GroceryProduct @relation(fields: [productId], references: [id], onDelete: Cascade)
+
+  @@index([productId])
+  @@map("pack_variants")
+}
+
+model OnlineOrder {
+  id                String        @id @default(cuid())
+  orderNumber       String        @unique
+  tenantId          String
+  tenantSlug        String
+  tenantName        String
+  status            OrderStatus   @default(PLACED)
+  deliveryMode      DeliveryMode  @default(EXPRESS)
+  deliverySlotLabel String
+  paymentMethod     PaymentMethod
+  paymentStatus     PaymentState  @default(PENDING_VERIFICATION)
+
+  recipientName     String
+  phone             String
+  addressLabel      String        @default("Home")
+  flatAndBuilding   String
+  streetArea        String
+  landmark          String?
+  pincode           String
+
+  mrpTotal          Float
+  itemsTotal        Float
+  totalSavings      Float
+  deliveryFee       Float
+  grandTotal        Float
+  notes             String?
+  upiLink           String?
+
+  createdAt         DateTime      @default(now())
+  updatedAt         DateTime      @updatedAt
+
+  tenant StoreTenant       @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  items  OnlineOrderItem[]
+
+  @@index([tenantSlug, createdAt])
+  @@index([tenantId])
+  @@map("online_orders")
+}
+
+model OnlineOrderItem {
+  id           String @id @default(cuid())
+  orderId      String
+  productId    String
+  variantId    String
+  name         String
+  brand        String
+  variantLabel String
+  quantity     Int
+  mrp          Float
+  unitPrice    Float
+  lineTotal    Float
+  emoji        String @default("🛒")
+
+  order OnlineOrder @relation(fields: [orderId], references: [id], onDelete: Cascade)
+
+  @@index([orderId])
+  @@map("online_order_items")
+}
