@@ -375,6 +375,35 @@ export function StorefrontClient({
               </div>
             )}
           </div>
+
+          {/* Sticky Category Navigation Rail (stays visible while scrolling) */}
+          <div className="no-scrollbar mt-2.5 flex items-center gap-2 overflow-x-auto border-t border-slate-100 pt-2.5 pb-0.5">
+            {GROCERY_CATEGORIES.map((cat) => {
+              const active = selectedCategory === cat;
+              return (
+                <button
+                  key={cat}
+                  type="button"
+                  onClick={() => {
+                    setSelectedCategory(cat);
+                    if (window.scrollY > 180) {
+                      window.scrollTo({ top: 0, behavior: "smooth" });
+                    }
+                  }}
+                  className={`shrink-0 rounded-full px-3.5 py-1.5 text-xs font-bold transition-all ${
+                    active
+                      ? "text-white shadow-sm"
+                      : "border border-slate-200 bg-slate-50 text-slate-700 hover:bg-slate-100"
+                  }`}
+                  style={
+                    active ? { backgroundColor: tenant.accentColor } : undefined
+                  }
+                >
+                  {cat}
+                </button>
+              );
+            })}
+          </div>
         </div>
       </header>
 
@@ -443,32 +472,9 @@ export function StorefrontClient({
           </div>
         </section>
 
-        {/* Category Rail + Quick Filters */}
-        <section className="mt-6">
-          <div className="no-scrollbar flex items-center gap-2 overflow-x-auto pb-2">
-            {GROCERY_CATEGORIES.map((cat) => {
-              const active = selectedCategory === cat;
-              return (
-                <button
-                  key={cat}
-                  type="button"
-                  onClick={() => setSelectedCategory(cat)}
-                  className={`shrink-0 rounded-full px-4 py-2 text-xs font-bold transition-all ${
-                    active
-                      ? "text-white shadow-sm"
-                      : "border border-slate-200 bg-white text-slate-700 hover:bg-slate-100"
-                  }`}
-                  style={
-                    active ? { backgroundColor: tenant.accentColor } : undefined
-                  }
-                >
-                  {cat}
-                </button>
-              );
-            })}
-          </div>
-
-          <div className="mt-2 flex flex-wrap items-center justify-between gap-2">
+        {/* Quick Filters & Result Count */}
+        <section className="mt-5">
+          <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex items-center gap-2">
               <button
                 type="button"
