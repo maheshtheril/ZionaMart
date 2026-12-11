@@ -97,6 +97,7 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
             category: product.category,
             variantLabel: variant.label,
             emoji: product.emoji,
+            imageUrl: product.imageUrl,
             bgTint: product.bgTint,
             mrp: variant.mrp,
             sellingPrice: variant.sellingPrice,

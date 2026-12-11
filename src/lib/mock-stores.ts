@@ -34,6 +34,7 @@ export const GROCERY_CATEGORIES = [
   "Oils & Ghee",
   "Tea, Coffee & Beverages",
   "Snacks & Gourmet",
+  "Personal Care & Beauty",
   "Cleaning & Household",
 ] as const;
 

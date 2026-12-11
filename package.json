@@ -11,6 +11,7 @@
     "prisma:generate": "prisma generate",
     "prisma:push": "prisma db push",
     "prisma:seed": "tsx prisma/seed.ts",
+    "import:catalog": "tsx prisma/import-openfacts.ts",
     "prisma:studio": "prisma studio -p 5556"
   },
   "dependencies": {

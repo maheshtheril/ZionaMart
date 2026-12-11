@@ -74,6 +74,7 @@ export interface GroceryProduct {
   isLooseItem?: boolean;
   searchKeywords: string[];
   emoji: string;
+  imageUrl?: string;
   bgTint: string;
   variants: PackVariant[];
 }
@@ -86,6 +87,7 @@ export interface CartItem {
   category: string;
   variantLabel: string;
   emoji: string;
+  imageUrl?: string;
   bgTint: string;
   mrp: number;
   sellingPrice: number;

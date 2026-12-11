@@ -1,6 +1,6 @@
 import { notFound } from "next/navigation";
 import { StorefrontClient } from "@/components/StorefrontClient";
-import { getStoreCatalog, listTenants } from "@/lib/store-repository";
+import { getStoreCatalogPage, listTenants } from "@/lib/store-repository";
 
 export const dynamic = "force-dynamic";
 
@@ -8,8 +8,8 @@ export default async function HomePage() {
   const tenants = await listTenants();
   const fallbackSlug = tenants[0]?.slug ?? "everything2u";
   const catalog =
-    (await getStoreCatalog("everything2u")) ??
-    (await getStoreCatalog(fallbackSlug));
+    (await getStoreCatalogPage({ slug: "everything2u", page: 1, pageSize: 40 })) ??
+    (await getStoreCatalogPage({ slug: fallbackSlug, page: 1, pageSize: 40 }));
 
   if (!catalog) {
     notFound();
@@ -20,6 +20,8 @@ export default async function HomePage() {
       tenant={catalog.tenant}
       allTenants={tenants}
       products={catalog.products}
+      totalCount={catalog.totalCount}
+      hasMore={catalog.hasMore}
     />
   );
 }

@@ -94,6 +94,7 @@ model GroceryProduct {
   isLooseItem       Boolean  @default(false)
   searchKeywords    String[]
   emoji             String   @default("🛒")
+  imageUrl          String?
   bgTint            String   @default("#f1f5f9")
   isActive          Boolean  @default(true)
   createdAt         DateTime @default(now())

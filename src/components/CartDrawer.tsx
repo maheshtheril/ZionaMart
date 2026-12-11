@@ -151,10 +151,18 @@ export function CartDrawer({ tenant }: CartDrawerProps) {
                   className="flex items-center gap-3 rounded-xl border border-slate-200/80 bg-white p-2.5"
                 >
                   <div
-                    className="flex h-14 w-14 shrink-0 items-center justify-center rounded-xl text-2xl"
-                    style={{ backgroundColor: item.bgTint }}
+                    className="flex h-14 w-14 shrink-0 items-center justify-center overflow-hidden rounded-xl text-2xl"
+                    style={{ backgroundColor: item.imageUrl ? "#ffffff" : item.bgTint }}
                   >
-                    {item.emoji}
+                    {item.imageUrl ? (
+                      <img
+                        src={item.imageUrl}
+                        alt={item.name}
+                        className="h-full w-full object-contain p-1"
+                      />
+                    ) : (
+                      item.emoji
+                    )}
                   </div>
                   <div className="min-w-0 flex-1">
                     <p className="truncate text-xs font-bold text-slate-800">

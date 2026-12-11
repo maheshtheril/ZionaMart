@@ -1,3 +1,4 @@
+import { Prisma } from "@prisma/client";
 import { promises as fs } from "fs";
 import path from "path";
 import {
@@ -287,6 +288,72 @@ export async function getTenantBySlug(slug: string): Promise<StoreTenant | null>
   return row ? mapDbTenant(row) : null;
 }
 
+function mapDbProduct(p: {
+  id: string;
+  tenantId: string;
+  name: string;
+  brand: string;
+  category: string;
+  subCategory: string | null;
+  barcode: string | null;
+  hsnCode: string;
+  baseUnit: string;
+  altUnit: string | null;
+  conversionFactor: number | null;
+  mrp: number;
+  sellingPrice: number;
+  gstRate: number;
+  currentStock: number;
+  isFeatured: boolean;
+  isOrganic: boolean;
+  isLooseItem: boolean;
+  searchKeywords: string[];
+  emoji: string;
+  imageUrl: string | null;
+  bgTint: string;
+  variants: {
+    id: string;
+    label: string;
+    quantityMultiplier: number;
+    mrp: number;
+    sellingPrice: number;
+    stockCount: number;
+  }[];
+}): GroceryProduct {
+  return {
+    id: p.id,
+    tenantId: p.tenantId,
+    name: p.name,
+    brand: p.brand,
+    category: p.category,
+    subCategory: p.subCategory ?? undefined,
+    barcode: p.barcode ?? undefined,
+    hsnCode: p.hsnCode,
+    baseUnit: p.baseUnit as GroceryProduct["baseUnit"],
+    altUnit: p.altUnit ?? undefined,
+    conversionFactor: p.conversionFactor ?? undefined,
+    mrp: p.mrp,
+    sellingPrice: p.sellingPrice,
+    gstRate: p.gstRate,
+    currentStock: p.currentStock,
+    isFeatured: p.isFeatured,
+    isOrganic: p.isOrganic,
+    isLooseItem: p.isLooseItem,
+    searchKeywords: p.searchKeywords,
+    emoji: p.emoji,
+    imageUrl: p.imageUrl ?? undefined,
+    bgTint: p.bgTint,
+    variants: p.variants.map((v) => ({
+      id: v.id,
+      label: v.label,
+      quantityMultiplier: v.quantityMultiplier,
+      mrp: v.mrp,
+      sellingPrice: v.sellingPrice,
+      stockCount: v.stockCount,
+    })),
+  };
+}
+
 export async function getStoreCatalog(slug: string): Promise<{
   tenant: StoreTenant;
   products: GroceryProduct[];
@@ -319,42 +386,134 @@ export async function getStoreCatalog(slug: string): Promise<{
   if (!row) return null;
   const tenant = mapDbTenant(row);
 
-  const products: GroceryProduct[] = row.products.map((p) => ({
-    id: p.id,
-    tenantId: p.tenantId,
-    name: p.name,
-    brand: p.brand,
-    category: p.category,
-    subCategory: p.subCategory ?? undefined,
-    barcode: p.barcode ?? undefined,
-    hsnCode: p.hsnCode,
-    baseUnit: p.baseUnit as GroceryProduct["baseUnit"],
-    altUnit: p.altUnit ?? undefined,
-    conversionFactor: p.conversionFactor ?? undefined,
-    mrp: p.mrp,
-    sellingPrice: p.sellingPrice,
-    gstRate: p.gstRate,
-    currentStock: p.currentStock,
-    isFeatured: p.isFeatured,
-    isOrganic: p.isOrganic,
-    isLooseItem: p.isLooseItem,
-    searchKeywords: p.searchKeywords,
-    emoji: p.emoji,
-    bgTint: p.bgTint,
-    variants: p.variants.map((v) => ({
-      id: v.id,
-      label: v.label,
-      quantityMultiplier: v.quantityMultiplier,
-      mrp: v.mrp,
-      sellingPrice: v.sellingPrice,
-      stockCount: v.stockCount,
-    })),
-  }));
-
   return {
     tenant,
-    products,
+    products: row.products.map(mapDbProduct),
     slots: getDeliverySlotsForTenant(tenant),
+  };
+}
+
+export interface CatalogPageResult {
+  tenant: StoreTenant;
+  slots: DeliverySlot[];
+  products: GroceryProduct[];
+  totalCount: number;
+  page: number;
+  pageSize: number;
+  hasMore: boolean;
+}
+
+export async function getStoreCatalogPage(params: {
+  slug: string;
+  category?: string;
+  q?: string;
+  onlyOrganic?: boolean;
+  onlyDeals?: boolean;
+  page?: number;
+  pageSize?: number;
+}): Promise<CatalogPageResult | null> {
+  const page = Math.max(1, params.page ?? 1);
+  const pageSize = Math.min(80, Math.max(12, params.pageSize ?? 40));
+  const category = params.category?.trim();
+  const query = params.q?.trim();
+
+  if (!isDatabaseConfigured()) {
+    const tenant = STORE_TENANTS.find((t) => t.slug === params.slug);
+    if (!tenant) return null;
+    let filtered = getProductsForTenant(tenant.slug);
+    if (category && category !== "All") {
+      filtered = filtered.filter((p) => p.category === category);
+    }
+    if (params.onlyOrganic) {
+      filtered = filtered.filter((p) => p.isOrganic);
+    }
+    if (params.onlyDeals) {
+      filtered = filtered.filter((p) => p.mrp > p.sellingPrice);
+    }
+    if (query) {
+      const q = query.toLowerCase();
+      filtered = filtered.filter((p) =>
+        [p.name, p.brand, p.category, p.barcode ?? "", ...p.searchKeywords]
+          .join(" ")
+          .toLowerCase()
+          .includes(q)
+      );
+    }
+    const start = (page - 1) * pageSize;
+    const products = filtered.slice(start, start + pageSize);
+    return {
+      tenant,
+      slots: getDeliverySlotsForTenant(tenant),
+      products,
+      totalCount: filtered.length,
+      page,
+      pageSize,
+      hasMore: start + products.length < filtered.length,
+    };
+  }
+
+  await ensureSeededIfEmpty();
+  const tenantRow = await prisma.storeTenant.findUnique({
+    where: { slug: params.slug },
+  });
+  if (!tenantRow) return null;
+  const tenant = mapDbTenant(tenantRow);
+
+  const where: Prisma.GroceryProductWhereInput = {
+    tenantId: tenant.id,
+    isActive: true,
+  };
+
+  if (category && category !== "All") {
+    where.category = category;
+  }
+  if (params.onlyOrganic) {
+    where.isOrganic = true;
+  }
+  if (query) {
+    const tokens = query
+      .toLowerCase()
+      .split(/\s+/)
+      .filter((t) => t.length >= 2);
+    where.OR = [
+      { name: { contains: query, mode: "insensitive" } },
+      { brand: { contains: query, mode: "insensitive" } },
+      { category: { contains: query, mode: "insensitive" } },
+      { barcode: { contains: query, mode: "insensitive" } },
+      ...(tokens.length > 0 ? [{ searchKeywords: { hasSome: tokens } }] : []),
+    ];
+  }
+
+  if (params.onlyDeals) {
+    const dealRows = await prisma.$queryRaw<{ id: string }[]>`
+      SELECT id FROM grocery_products
+      WHERE "tenantId" = ${tenant.id} AND "isActive" = true AND mrp > "sellingPrice"
+    `;
+    where.id = { in: dealRows.map((d) => d.id) };
+  }
+
+  const [totalCount, rows] = await Promise.all([
+    prisma.groceryProduct.count({ where }),
+    prisma.groceryProduct.findMany({
+      where,
+      include: {
+        variants: { orderBy: { sortOrder: "asc" } },
+      },
+      orderBy: [{ isFeatured: "desc" }, { name: "asc" }],
+      skip: (page - 1) * pageSize,
+      take: pageSize,
+    }),
+  ]);
+
+  const products = rows.map(mapDbProduct);
+  return {
+    tenant,
+    slots: getDeliverySlotsForTenant(tenant),
+    products,
+    totalCount,
+    page,
+    pageSize,
+    hasMore: (page - 1) * pageSize + products.length < totalCount,
   };
 }
 
@@ -402,12 +561,28 @@ export async function createOnlineOrder(input: {
   items: { productId: string; variantId: string; quantity: number }[];
   notes?: string;
 }): Promise<{ order?: OnlineOrder; error?: string }> {
-  const catalog = await getStoreCatalog(input.tenantSlug);
-  if (!catalog) {
-    return { error: "Store not found" };
+  let tenant: StoreTenant | null = null;
+  let products: GroceryProduct[] = [];
+  let slots: DeliverySlot[] = [];
+
+  if (!isDatabaseConfigured()) {
+    const catalog = await getStoreCatalog(input.tenantSlug);
+    if (!catalog) return { error: "Store not found" };
+    tenant = catalog.tenant;
+    products = catalog.products;
+    slots = catalog.slots;
+  } else {
+    tenant = await getTenantBySlug(input.tenantSlug);
+    if (!tenant) return { error: "Store not found" };
+    slots = getDeliverySlotsForTenant(tenant);
+    const productIds = Array.from(new Set(input.items.map((i) => i.productId)));
+    const rows = await prisma.groceryProduct.findMany({
+      where: { tenantId: tenant.id, id: { in: productIds }, isActive: true },
+      include: { variants: { orderBy: { sortOrder: "asc" } } },
+    });
+    products = rows.map(mapDbProduct);
   }
 
-  const { tenant, products, slots } = catalog;
   const selectedSlot = slots.find((s) => s.id === input.slotId) ?? slots[0];
 
   if (input.paymentMethod === "KHATA" && !tenant.supportsKhata) {

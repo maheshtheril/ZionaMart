@@ -19,6 +19,7 @@ export function ProductCard({
   const [selectedVariantId, setSelectedVariantId] = useState(
     product.variants[0].id
   );
+  const [imgFailed, setImgFailed] = useState(false);
   const { getCart, addItem, updateQty } = useCart();
 
   const selectedVariant =
@@ -43,16 +44,19 @@ export function ProductCard({
       {/* Top badges & illustration */}
       <div>
         <div
-          className="relative flex h-32 w-full items-center justify-center rounded-xl transition-transform duration-200 group-hover:scale-[1.01]"
-          style={{ backgroundColor: product.bgTint }}
+          className="relative flex h-36 w-full items-center justify-center overflow-hidden rounded-xl transition-transform duration-200 group-hover:scale-[1.01]"
+          style={{
+            backgroundColor:
+              product.imageUrl && !imgFailed ? "#ffffff" : product.bgTint,
+          }}
         >
           {discountPct > 0 && (
-            <span className="absolute left-2 top-2 rounded-md bg-rose-600 px-1.5 py-0.5 text-[10px] font-bold tracking-wide text-white shadow-sm">
+            <span className="absolute left-2 top-2 z-10 rounded-md bg-rose-600 px-1.5 py-0.5 text-[10px] font-bold tracking-wide text-white shadow-sm">
               {discountPct}% OFF
             </span>
           )}
 
-          <div className="absolute right-2 top-2 flex gap-1">
+          <div className="absolute right-2 top-2 z-10 flex gap-1">
             {product.isOrganic && (
               <span
                 title="Organic"
@@ -73,9 +77,23 @@ export function ProductCard({
             )}
           </div>
 
-          <span className="text-5xl select-none drop-shadow-sm" role="img" aria-label={product.name}>
-            {product.emoji}
-          </span>
+          {product.imageUrl && !imgFailed ? (
+            <img
+              src={product.imageUrl}
+              alt={product.name}
+              loading="lazy"
+              onError={() => setImgFailed(true)}
+              className="h-full w-full object-contain p-2.5"
+            />
+          ) : (
+            <span
+              className="text-5xl select-none drop-shadow-sm"
+              role="img"
+              aria-label={product.name}
+            >
+              {product.emoji}
+            </span>
+          )}
         </div>
 
         {/* Brand & Title */}

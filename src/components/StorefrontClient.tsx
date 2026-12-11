@@ -1,12 +1,13 @@
 "use client";
 
-import React, { useMemo, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import {
   CheckCircle2,
   ClipboardList,
   Clock,
   Leaf,
+  Loader2,
   MapPin,
   Search,
   ShoppingBasket,
@@ -26,13 +27,27 @@ interface StorefrontClientProps {
   tenant: StoreTenant;
   allTenants?: StoreTenant[];
   products: GroceryProduct[];
+  totalCount?: number;
+  hasMore?: boolean;
 }
 
 export function StorefrontClient({
   tenant,
-  products,
+  products: initialProducts,
+  totalCount: initialTotalCount,
+  hasMore: initialHasMore,
 }: StorefrontClientProps) {
+  const [items, setItems] = useState<GroceryProduct[]>(initialProducts);
+  const [totalCount, setTotalCount] = useState<number>(
+    initialTotalCount ?? initialProducts.length
+  );
+  const [hasMore, setHasMore] = useState<boolean>(initialHasMore ?? false);
+  const [page, setPage] = useState<number>(1);
+  const [loading, setLoading] = useState<boolean>(false);
+  const [loadingMore, setLoadingMore] = useState<boolean>(false);
+
   const [searchQuery, setSearchQuery] = useState("");
+  const [debouncedQuery, setDebouncedQuery] = useState("");
   const [selectedCategory, setSelectedCategory] = useState<string>("All");
   const [onlyOrganic, setOnlyOrganic] = useState(false);
   const [onlyDeals, setOnlyDeals] = useState(false);
@@ -40,6 +55,8 @@ export function StorefrontClient({
     tenant.serviceablePincodes[0]
   );
   const [showPincodeBox, setShowPincodeBox] = useState(false);
+
+  const isFirstFilterRender = useRef(true);
 
   const { getCartTotals, setCartOpen, recentOrderIds } = useCart();
   const { itemCount, itemsTotal, totalSavings } = getCartTotals(tenant.slug);
@@ -49,27 +66,92 @@ export function StorefrontClient({
     pincodeInput.trim()
   );
 
-  const filteredProducts = useMemo(() => {
-    const q = searchQuery.trim().toLowerCase();
-    return products.filter((p) => {
-      if (selectedCategory !== "All" && p.category !== selectedCategory) {
-        return false;
-      }
-      if (onlyOrganic && !p.isOrganic) return false;
-      if (onlyDeals && p.mrp <= p.sellingPrice) return false;
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      setDebouncedQuery(searchQuery.trim());
+    }, 250);
+    return () => clearTimeout(timer);
+  }, [searchQuery]);
 
-      if (!q) return true;
-      const hay = [
-        p.name,
-        p.brand,
-        p.category,
-        ...p.searchKeywords,
-      ]
-        .join(" ")
-        .toLowerCase();
-      return hay.includes(q);
-    });
-  }, [products, searchQuery, selectedCategory, onlyOrganic, onlyDeals]);
+  useEffect(() => {
+    if (isFirstFilterRender.current) {
+      isFirstFilterRender.current = false;
+      return;
+    }
+
+    const controller = new AbortController();
+    const fetchFiltered = async () => {
+      setLoading(true);
+      try {
+        const params = new URLSearchParams({
+          category: selectedCategory,
+          page: "1",
+          pageSize: "40",
+        });
+        if (debouncedQuery) params.set("q", debouncedQuery);
+        if (onlyOrganic) params.set("organic", "1");
+        if (onlyDeals) params.set("deals", "1");
+
+        const res = await fetch(
+          `/api/stores/${tenant.slug}/products?${params.toString()}`,
+          { signal: controller.signal }
+        );
+        if (!res.ok) return;
+        const data = await res.json();
+        if (data.success) {
+          setItems(data.products);
+          setTotalCount(data.totalCount);
+          setHasMore(data.hasMore);
+          setPage(1);
+        }
+      } catch (err) {
+        if ((err as { name?: string })?.name !== "AbortError") {
+          // Keep current items if network hiccups
+        }
+      } finally {
+        setLoading(false);
+      }
+    };
+
+    fetchFiltered();
+    return () => controller.abort();
+  }, [tenant.slug, selectedCategory, debouncedQuery, onlyOrganic, onlyDeals]);
+
+  const handleLoadMore = async () => {
+    if (loadingMore || !hasMore) return;
+    setLoadingMore(true);
+    try {
+      const nextPage = page + 1;
+      const params = new URLSearchParams({
+        category: selectedCategory,
+        page: String(nextPage),
+        pageSize: "40",
+      });
+      if (debouncedQuery) params.set("q", debouncedQuery);
+      if (onlyOrganic) params.set("organic", "1");
+      if (onlyDeals) params.set("deals", "1");
+
+      const res = await fetch(
+        `/api/stores/${tenant.slug}/products?${params.toString()}`
+      );
+      if (!res.ok) return;
+      const data = await res.json();
+      if (data.success) {
+        setItems((prev) => {
+          const existingIds = new Set(prev.map((p) => p.id));
+          const fresh = (data.products as GroceryProduct[]).filter(
+            (p) => !existingIds.has(p.id)
+          );
+          return [...prev, ...fresh];
+        });
+        setTotalCount(data.totalCount);
+        setHasMore(data.hasMore);
+        setPage(nextPage);
+      }
+    } finally {
+      setLoadingMore(false);
+    }
+  };
 
   return (
     <div className="min-h-screen bg-slate-50 pb-24 sm:pb-12">
@@ -164,7 +246,7 @@ export function StorefrontClient({
                 type="search"
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
-                placeholder="Search rice, atta, toor dal, milk, ghee, tomatoes..."
+                placeholder="Search 1,000+ groceries, brands, biscuits, oils, shampoos..."
                 className="w-full rounded-xl border border-slate-200 bg-slate-50 py-2.5 pl-10 pr-9 text-sm text-slate-900 placeholder:text-slate-400 focus:border-lime-600 focus:bg-white focus:outline-none"
               />
               {searchQuery && (
@@ -322,14 +404,23 @@ export function StorefrontClient({
               </button>
             </div>
             <p className="text-xs font-medium text-slate-500">
-              Showing {filteredProducts.length} products
+              {loading ? (
+                <span className="inline-flex items-center gap-1.5 text-slate-700">
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                  Searching catalog...
+                </span>
+              ) : (
+                <>
+                  Showing {items.length} of {totalCount} products
+                </>
+              )}
             </p>
           </div>
         </section>
 
         {/* Product Grid */}
         <section className="mt-4">
-          {filteredProducts.length === 0 ? (
+          {items.length === 0 && !loading ? (
             <div className="rounded-2xl border border-dashed border-slate-300 bg-white p-12 text-center">
               <p className="text-3xl">🔍</p>
               <h3 className="mt-2 text-base font-bold text-slate-800">
@@ -337,12 +428,13 @@ export function StorefrontClient({
               </h3>
               <p className="mt-1 text-xs text-slate-500">
                 Try clearing your filters or searching e.g. &ldquo;rice&rdquo;,
-                &ldquo;dal&rdquo;, &ldquo;milk&rdquo;, or &ldquo;ghee&rdquo;.
+                &ldquo;biscuit&rdquo;, &ldquo;milk&rdquo;, or &ldquo;shampoo&rdquo;.
               </p>
               <button
                 type="button"
                 onClick={() => {
                   setSearchQuery("");
+                  setDebouncedQuery("");
                   setSelectedCategory("All");
                   setOnlyOrganic(false);
                   setOnlyDeals(false);
@@ -353,16 +445,40 @@ export function StorefrontClient({
               </button>
             </div>
           ) : (
-            <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5">
-              {filteredProducts.map((product) => (
-                <ProductCard
-                  key={product.id}
-                  tenantSlug={tenant.slug}
-                  accentColor={tenant.accentColor}
-                  product={product}
-                />
-              ))}
-            </div>
+            <>
+              <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5">
+                {items.map((product) => (
+                  <ProductCard
+                    key={product.id}
+                    tenantSlug={tenant.slug}
+                    accentColor={tenant.accentColor}
+                    product={product}
+                  />
+                ))}
+              </div>
+
+              {hasMore && (
+                <div className="mt-8 flex justify-center">
+                  <button
+                    type="button"
+                    onClick={handleLoadMore}
+                    disabled={loadingMore}
+                    className="inline-flex items-center gap-2 rounded-2xl border border-slate-300 bg-white px-6 py-3 text-sm font-bold text-slate-800 shadow-sm transition-colors hover:bg-slate-50 disabled:opacity-60"
+                  >
+                    {loadingMore ? (
+                      <>
+                        <Loader2 className="h-4 w-4 animate-spin" />
+                        Loading more products...
+                      </>
+                    ) : (
+                      <>
+                        Load More Products ({totalCount - items.length} remaining)
+                      </>
+                    )}
+                  </button>
+                </div>
+              )}
+            </>
           )}
         </section>
       </main>
