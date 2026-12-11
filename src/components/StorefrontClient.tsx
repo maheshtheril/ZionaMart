@@ -24,13 +24,12 @@ import { ProductCard } from "./ProductCard";
 
 interface StorefrontClientProps {
   tenant: StoreTenant;
-  allTenants: StoreTenant[];
+  allTenants?: StoreTenant[];
   products: GroceryProduct[];
 }
 
 export function StorefrontClient({
   tenant,
-  allTenants,
   products,
 }: StorefrontClientProps) {
   const [searchQuery, setSearchQuery] = useState("");
@@ -74,49 +73,7 @@ export function StorefrontClient({
 
   return (
     <div className="min-h-screen bg-slate-50 pb-24 sm:pb-12">
-      {/* Top Multi-Tenant Platform Bar */}
-      <div className="border-b border-slate-200 bg-slate-900 px-4 py-1.5 text-[11px] text-slate-200">
-        <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-2">
-          <div className="flex items-center gap-2">
-            <Link
-              href="/"
-              className="inline-flex items-center gap-1 font-semibold text-lime-400 hover:underline"
-            >
-              <Store className="h-3.5 w-3.5" />
-              All Demo Shops
-            </Link>
-            <span className="text-slate-500">•</span>
-            <span className="hidden sm:inline text-slate-300">
-              White-label Multi-Storefront:
-            </span>
-            <div className="flex items-center gap-1.5">
-              {allTenants.map((t) => (
-                <Link
-                  key={t.slug}
-                  href={`/${t.slug}`}
-                  className={`rounded-md px-2 py-0.5 font-medium transition-colors ${
-                    t.slug === tenant.slug
-                      ? "bg-white/15 text-white"
-                      : "text-slate-400 hover:text-white"
-                  }`}
-                >
-                  {t.businessName.split(" ")[0]}
-                </Link>
-              ))}
-            </div>
-          </div>
-
-          <Link
-            href={`/${tenant.slug}/store-orders`}
-            className="inline-flex items-center gap-1 rounded-md bg-amber-400/15 px-2.5 py-0.5 font-semibold text-amber-300 hover:bg-amber-400/25"
-          >
-            <ClipboardList className="h-3 w-3" />
-            Shop Owner Order Desk
-          </Link>
-        </div>
-      </div>
-
-      {/* Sticky ZionaMart Header */}
+      {/* Sticky Store Header */}
       <header className="sticky top-0 z-30 border-b border-slate-200 bg-white/95 shadow-xs backdrop-blur-md">
         <div className="mx-auto max-w-7xl px-4 py-3">
           <div className="flex flex-wrap items-center justify-between gap-3">
@@ -157,6 +114,14 @@ export function StorefrontClient({
 
             {/* Desktop Nav Actions */}
             <div className="flex items-center gap-2.5">
+              <Link
+                href={`/${tenant.slug}/store-orders`}
+                className="hidden items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-bold text-slate-600 hover:bg-slate-50 sm:inline-flex"
+              >
+                <Store className="h-4 w-4 text-slate-500" />
+                Order Desk
+              </Link>
+
               <Link
                 href={`/${tenant.slug}/orders`}
                 className="hidden items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-bold text-slate-700 hover:bg-slate-50 sm:inline-flex"

@@ -69,7 +69,7 @@ export function StoreOrdersDeskClient({
             <div className="flex items-center gap-2">
               <Store className="h-4 w-4 text-lime-400" />
               <span className="text-xs font-bold uppercase tracking-wider text-lime-400">
-                Shopkeeper Order Desk (ZionaPOS Bridge Preview)
+                Shopkeeper Order Desk
               </span>
             </div>
             <h1 className="mt-0.5 text-lg font-extrabold">

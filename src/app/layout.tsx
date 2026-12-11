@@ -9,14 +9,14 @@ const font = Plus_Jakarta_Sans({
 });
 
 export const metadata: Metadata = {
-  title: "ZionaMart — Multi-Store Online Grocery by ZionaPOS",
+  title: "Everything2U — Fresh Groceries & Daily Essentials",
   description:
-    "Multi-tenant hyperlocal online grocery & provisional store storefront powered by ZionaPOS.",
+    "Order fresh groceries, staples, and daily essentials online from Everything2U with fast doorstep delivery.",
   manifest: "/manifest.webmanifest",
   appleWebApp: {
     capable: true,
     statusBarStyle: "default",
-    title: "ZionaMart",
+    title: "Everything2U",
   },
 };
 
