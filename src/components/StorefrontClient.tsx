@@ -57,6 +57,28 @@ export function StorefrontClient({
   const [showPincodeBox, setShowPincodeBox] = useState(false);
 
   const isFirstFilterRender = useRef(true);
+  const cacheRef = useRef<
+    Map<
+      string,
+      { products: GroceryProduct[]; totalCount: number; hasMore: boolean }
+    >
+  >(new Map());
+
+  const makeCacheKey = (
+    cat: string,
+    q: string,
+    organic: boolean,
+    deals: boolean
+  ) => `${cat}|${q}|${organic ? 1 : 0}|${deals ? 1 : 0}`;
+
+  // Seed initial "All" page into client cache immediately
+  if (!cacheRef.current.has(makeCacheKey("All", "", false, false))) {
+    cacheRef.current.set(makeCacheKey("All", "", false, false), {
+      products: initialProducts,
+      totalCount: initialTotalCount ?? initialProducts.length,
+      hasMore: initialHasMore ?? false,
+    });
+  }
 
   const { getCartTotals, setCartOpen, recentOrderIds } = useCart();
   const { itemCount, itemsTotal, totalSavings } = getCartTotals(tenant.slug);
@@ -73,9 +95,64 @@ export function StorefrontClient({
     return () => clearTimeout(timer);
   }, [searchQuery]);
 
+  // Background-prefetch top categories shortly after mount so category clicks feel instant
+  useEffect(() => {
+    let cancelled = false;
+    const timer = setTimeout(async () => {
+      for (const cat of GROCERY_CATEGORIES) {
+        if (cancelled || cat === "All") continue;
+        const key = makeCacheKey(cat, "", false, false);
+        if (cacheRef.current.has(key)) continue;
+        try {
+          const params = new URLSearchParams({
+            tenantId: tenant.id,
+            category: cat,
+            page: "1",
+            pageSize: "40",
+          });
+          const res = await fetch(
+            `/api/stores/${tenant.slug}/products?${params.toString()}`
+          );
+          if (!res.ok) continue;
+          const data = await res.json();
+          if (data.success && !cancelled) {
+            cacheRef.current.set(key, {
+              products: data.products,
+              totalCount: data.totalCount,
+              hasMore: data.hasMore,
+            });
+          }
+        } catch {
+          // Ignore background prefetch errors
+        }
+      }
+    }, 400);
+
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
+  }, [tenant.id, tenant.slug]);
+
   useEffect(() => {
     if (isFirstFilterRender.current) {
       isFirstFilterRender.current = false;
+      return;
+    }
+
+    const key = makeCacheKey(
+      selectedCategory,
+      debouncedQuery,
+      onlyOrganic,
+      onlyDeals
+    );
+    const cached = cacheRef.current.get(key);
+    if (cached) {
+      setItems(cached.products);
+      setTotalCount(cached.totalCount);
+      setHasMore(cached.hasMore);
+      setPage(1);
+      setLoading(false);
       return;
     }
 
@@ -84,6 +161,7 @@ export function StorefrontClient({
       setLoading(true);
       try {
         const params = new URLSearchParams({
+          tenantId: tenant.id,
           category: selectedCategory,
           page: "1",
           pageSize: "40",
@@ -99,6 +177,11 @@ export function StorefrontClient({
         if (!res.ok) return;
         const data = await res.json();
         if (data.success) {
+          cacheRef.current.set(key, {
+            products: data.products,
+            totalCount: data.totalCount,
+            hasMore: data.hasMore,
+          });
           setItems(data.products);
           setTotalCount(data.totalCount);
           setHasMore(data.hasMore);
@@ -115,7 +198,14 @@ export function StorefrontClient({
 
     fetchFiltered();
     return () => controller.abort();
-  }, [tenant.slug, selectedCategory, debouncedQuery, onlyOrganic, onlyDeals]);
+  }, [
+    tenant.id,
+    tenant.slug,
+    selectedCategory,
+    debouncedQuery,
+    onlyOrganic,
+    onlyDeals,
+  ]);
 
   const handleLoadMore = async () => {
     if (loadingMore || !hasMore) return;
@@ -123,6 +213,7 @@ export function StorefrontClient({
     try {
       const nextPage = page + 1;
       const params = new URLSearchParams({
+        tenantId: tenant.id,
         category: selectedCategory,
         page: String(nextPage),
         pageSize: "40",
@@ -420,7 +511,22 @@ export function StorefrontClient({
 
         {/* Product Grid */}
         <section className="mt-4">
-          {items.length === 0 && !loading ? (
+          {loading ? (
+            <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5">
+              {Array.from({ length: 10 }).map((_, idx) => (
+                <div
+                  key={idx}
+                  className="animate-pulse rounded-2xl border border-slate-200/80 bg-white p-3"
+                >
+                  <div className="h-36 w-full rounded-xl bg-slate-100" />
+                  <div className="mt-3 h-3 w-16 rounded bg-slate-100" />
+                  <div className="mt-2 h-4 w-full rounded bg-slate-100" />
+                  <div className="mt-1 h-4 w-2/3 rounded bg-slate-100" />
+                  <div className="mt-4 h-8 w-full rounded-lg bg-slate-100" />
+                </div>
+              ))}
+            </div>
+          ) : items.length === 0 ? (
             <div className="rounded-2xl border border-dashed border-slate-300 bg-white p-12 text-center">
               <p className="text-3xl">🔍</p>
               <h3 className="mt-2 text-base font-bold text-slate-800">

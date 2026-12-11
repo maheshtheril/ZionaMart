@@ -26,6 +26,8 @@ interface ParsedPack {
 
 function isReadableTitle(text: string): boolean {
   if (!text || text.length < 3 || text.length > 95) return false;
+  // Filter out barcode/registration-code prefixes or Indonesian BPOM / foreign street strings
+  if (/^\d{3,}[-/\s]/.test(text) || /\b(bpom|jalan|nomor)\b/i.test(text)) return false;
   // Require at least 3 ASCII letters and avoid purely numeric or garbled strings
   const letters = text.match(/[A-Za-z]/g)?.length ?? 0;
   if (letters < 3) return false;

@@ -8,6 +8,7 @@ export async function GET(
   context: { params: { slug: string } }
 ) {
   const sp = req.nextUrl.searchParams;
+  const tenantId = sp.get("tenantId") ?? undefined;
   const category = sp.get("category") ?? undefined;
   const q = sp.get("q") ?? undefined;
   const onlyOrganic = sp.get("organic") === "1";
@@ -17,6 +18,7 @@ export async function GET(
 
   const result = await getStoreCatalogPage({
     slug: context.params.slug,
+    tenantId,
     category,
     q,
     onlyOrganic,
@@ -32,12 +34,19 @@ export async function GET(
     );
   }
 
-  return NextResponse.json({
-    success: true,
-    products: result.products,
-    totalCount: result.totalCount,
-    page: result.page,
-    pageSize: result.pageSize,
-    hasMore: result.hasMore,
-  });
+  return NextResponse.json(
+    {
+      success: true,
+      products: result.products,
+      totalCount: result.totalCount,
+      page: result.page,
+      pageSize: result.pageSize,
+      hasMore: result.hasMore,
+    },
+    {
+      headers: {
+        "Cache-Control": "public, s-maxage=300, stale-while-revalidate=600",
+      },
+    }
+  );
 }

@@ -105,6 +105,7 @@ model GroceryProduct {
 
   @@index([tenantId])
   @@index([tenantId, category])
+  @@index([tenantId, isActive, category, isFeatured, name])
   @@map("grocery_products")
 }
 

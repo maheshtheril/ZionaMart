@@ -405,6 +405,7 @@ export interface CatalogPageResult {
 
 export async function getStoreCatalogPage(params: {
   slug: string;
+  tenantId?: string;
   category?: string;
   q?: string;
   onlyOrganic?: boolean;
@@ -452,15 +453,26 @@ export async function getStoreCatalogPage(params: {
     };
   }
 
-  await ensureSeededIfEmpty();
-  const tenantRow = await prisma.storeTenant.findUnique({
-    where: { slug: params.slug },
-  });
-  if (!tenantRow) return null;
-  const tenant = mapDbTenant(tenantRow);
+  let tenant: StoreTenant | null = null;
+  let resolvedTenantId = params.tenantId;
+
+  if (!resolvedTenantId) {
+    let tenantRow = await prisma.storeTenant.findUnique({
+      where: { slug: params.slug },
+    });
+    if (!tenantRow) {
+      await ensureSeededIfEmpty();
+      tenantRow = await prisma.storeTenant.findUnique({
+        where: { slug: params.slug },
+      });
+    }
+    if (!tenantRow) return null;
+    tenant = mapDbTenant(tenantRow);
+    resolvedTenantId = tenant.id;
+  }
 
   const where: Prisma.GroceryProductWhereInput = {
-    tenantId: tenant.id,
+    tenantId: resolvedTenantId,
     isActive: true,
   };
 
@@ -487,7 +499,7 @@ export async function getStoreCatalogPage(params: {
   if (params.onlyDeals) {
     const dealRows = await prisma.$queryRaw<{ id: string }[]>`
       SELECT id FROM grocery_products
-      WHERE "tenantId" = ${tenant.id} AND "isActive" = true AND mrp > "sellingPrice"
+      WHERE "tenantId" = ${resolvedTenantId} AND "isActive" = true AND mrp > "sellingPrice"
     `;
     where.id = { in: dealRows.map((d) => d.id) };
   }
@@ -505,10 +517,15 @@ export async function getStoreCatalogPage(params: {
     }),
   ]);
 
+  const fallbackTenant =
+    tenant ??
+    STORE_TENANTS.find((t) => t.id === resolvedTenantId) ??
+    STORE_TENANTS[0];
+
   const products = rows.map(mapDbProduct);
   return {
-    tenant,
-    slots: getDeliverySlotsForTenant(tenant),
+    tenant: fallbackTenant,
+    slots: getDeliverySlotsForTenant(fallbackTenant),
     products,
     totalCount,
     page,
