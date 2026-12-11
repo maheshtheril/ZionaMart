@@ -6,6 +6,7 @@ import {
   CheckCircle2,
   ClipboardList,
   Clock,
+  LocateFixed,
   Leaf,
   Loader2,
   MapPin,
@@ -54,7 +55,9 @@ export function StorefrontClient({
   const [pincodeInput, setPincodeInput] = useState(
     tenant.serviceablePincodes[0]
   );
+  const [areaInput, setAreaInput] = useState(tenant.areaLabel);
   const [showPincodeBox, setShowPincodeBox] = useState(false);
+  const [locating, setLocating] = useState(false);
 
   const isFirstFilterRender = useRef(true);
   const cacheRef = useRef<
@@ -80,13 +83,67 @@ export function StorefrontClient({
     });
   }
 
-  const { getCartTotals, setCartOpen, recentOrderIds } = useCart();
+  const { getCartTotals, setCartOpen, recentOrderIds, savedAddress, saveAddress } = useCart();
   const { itemCount, itemsTotal, totalSavings } = getCartTotals(tenant.slug);
   const orderCount = (recentOrderIds[tenant.slug] ?? []).length;
 
-  const isServiceable = tenant.serviceablePincodes.includes(
-    pincodeInput.trim()
-  );
+  useEffect(() => {
+    if (savedAddress?.pincode) setPincodeInput(savedAddress.pincode);
+    if (savedAddress?.streetArea) setAreaInput(savedAddress.streetArea);
+  }, [savedAddress]);
+
+  const isValidPincode = /^\d{6}$/.test(pincodeInput.trim());
+
+  const applyDeliveryLocation = (area: string, pincode: string) => {
+    const cleanArea = area.trim() || tenant.areaLabel;
+    const cleanPin = pincode.trim();
+    setAreaInput(cleanArea);
+    setPincodeInput(cleanPin);
+    saveAddress({
+      label: savedAddress?.label ?? "Home",
+      recipientName: savedAddress?.recipientName ?? "",
+      phone: savedAddress?.phone ?? "",
+      flatAndBuilding: savedAddress?.flatAndBuilding ?? "",
+      streetArea: cleanArea,
+      landmark: savedAddress?.landmark ?? "",
+      pincode: cleanPin,
+    });
+  };
+
+  const detectGpsLocation = () => {
+    if (!navigator.geolocation) return;
+    setLocating(true);
+    navigator.geolocation.getCurrentPosition(
+      async (pos) => {
+        try {
+          const { latitude, longitude } = pos.coords;
+          const res = await fetch(
+            `https://nominatim.openstreetmap.org/reverse?format=json&lat=${latitude}&lon=${longitude}`
+          );
+          if (res.ok) {
+            const data = await res.json();
+            const addr = data?.address ?? {};
+            const area =
+              addr.suburb ||
+              addr.neighbourhood ||
+              addr.road ||
+              addr.city ||
+              addr.town ||
+              tenant.areaLabel;
+            const pin = (addr.postcode || "").replace(/\D/g, "").slice(0, 6);
+            applyDeliveryLocation(area, pin || pincodeInput);
+            setShowPincodeBox(false);
+          }
+        } finally {
+          setLocating(false);
+        }
+      },
+      () => {
+        setLocating(false);
+      },
+      { timeout: 8000 }
+    );
+  };
 
   useEffect(() => {
     const timer = setTimeout(() => {
@@ -278,8 +335,8 @@ export function StorefrontClient({
                   />
                   <span>
                     Delivering to{" "}
-                    <strong className="text-slate-900">{pincodeInput}</strong> (
-                    {tenant.areaLabel})
+                    <strong className="text-slate-900">{areaInput}</strong>
+                    {pincodeInput ? ` • ${pincodeInput}` : ""}
                   </span>
                 </button>
               </div>
@@ -353,23 +410,50 @@ export function StorefrontClient({
             </div>
 
             {showPincodeBox && (
-              <div className="flex items-center gap-2 rounded-xl border border-slate-200 bg-slate-50 px-3 py-1.5 text-xs">
-                <span className="font-semibold text-slate-600">Pincode:</span>
+              <div className="flex flex-wrap items-center gap-2 rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-xs">
+                <input
+                  type="text"
+                  placeholder="Area (e.g. Mavoor Rd)"
+                  value={areaInput}
+                  onChange={(e) => setAreaInput(e.target.value)}
+                  className="w-36 rounded-md border border-slate-300 bg-white px-2 py-1 font-medium text-slate-900"
+                />
                 <input
                   type="text"
                   maxLength={6}
+                  placeholder="Pincode"
                   value={pincodeInput}
-                  onChange={(e) => setPincodeInput(e.target.value)}
+                  onChange={(e) => setPincodeInput(e.target.value.replace(/\D/g, ""))}
                   className="w-20 rounded-md border border-slate-300 bg-white px-2 py-1 font-bold text-slate-900"
                 />
-                {isServiceable ? (
+                <button
+                  type="button"
+                  onClick={() => {
+                    applyDeliveryLocation(areaInput, pincodeInput);
+                    setShowPincodeBox(false);
+                  }}
+                  className="rounded-md px-2.5 py-1 font-bold text-white"
+                  style={{ backgroundColor: tenant.accentColor }}
+                >
+                  Save
+                </button>
+                <button
+                  type="button"
+                  onClick={detectGpsLocation}
+                  disabled={locating}
+                  className="inline-flex items-center gap-1 rounded-md border border-slate-300 bg-white px-2 py-1 font-semibold text-slate-700 hover:bg-slate-100 disabled:opacity-60"
+                >
+                  <LocateFixed className={`h-3.5 w-3.5 ${locating ? "animate-spin" : ""}`} />
+                  {locating ? "Detecting..." : "Use GPS"}
+                </button>
+                {isValidPincode ? (
                   <span className="inline-flex items-center gap-1 font-semibold text-emerald-700">
                     <CheckCircle2 className="h-3.5 w-3.5" />
-                    {tenant.expressMinutes}m Express
+                    {tenant.expressMinutes}m Delivery
                   </span>
                 ) : (
                   <span className="font-semibold text-rose-600">
-                    Try {tenant.serviceablePincodes[0]}
+                    Enter 6-digit pincode
                   </span>
                 )}
               </div>
@@ -445,16 +529,16 @@ export function StorefrontClient({
               </div>
             </div>
 
-            <div className="hidden rounded-2xl border border-white/20 bg-white/10 p-4 text-xs backdrop-blur-xs md:block">
+            <div className="hidden max-w-xs rounded-2xl border border-white/20 bg-white/10 p-4 text-xs backdrop-blur-xs md:block">
               <p className="font-bold uppercase tracking-wider text-lime-200">
-                Serviceable Pincodes
+                {tenant.city} Delivery Zones
               </p>
               <div className="mt-2 flex flex-wrap gap-1.5">
-                {tenant.serviceablePincodes.map((pin) => (
+                {tenant.serviceablePincodes.slice(0, 6).map((pin) => (
                   <button
                     key={pin}
                     type="button"
-                    onClick={() => setPincodeInput(pin)}
+                    onClick={() => applyDeliveryLocation(tenant.areaLabel, pin)}
                     className={`rounded-md px-2 py-1 font-bold transition-colors ${
                       pincodeInput === pin
                         ? "bg-white text-slate-900"
@@ -466,7 +550,7 @@ export function StorefrontClient({
                 ))}
               </div>
               <p className="mt-2.5 text-[11px] text-white/80">
-                Direct from {tenant.areaLabel}
+                Delivering across {tenant.city} & nearby pincodes
               </p>
             </div>
           </div>

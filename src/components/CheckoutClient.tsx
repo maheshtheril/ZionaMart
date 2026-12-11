@@ -55,7 +55,7 @@ export function CheckoutClient({ tenant, slots }: CheckoutClientProps) {
     recipientName: "",
     phone: "",
     flatAndBuilding: "",
-    streetArea: tenant.areaLabel,
+    streetArea: "",
     landmark: "",
     pincode: tenant.serviceablePincodes[0],
   });
@@ -68,8 +68,8 @@ export function CheckoutClient({ tenant, slots }: CheckoutClientProps) {
 
   const selectedSlot = slots.find((s) => s.id === selectedSlotId) ?? slots[0];
   const isPickup = selectedSlot?.mode === "PICKUP";
-  const isPincodeServiceable =
-    isPickup || tenant.serviceablePincodes.includes(address.pincode.trim());
+  const cleanPincode = address.pincode.trim();
+  const isPincodeServiceable = isPickup || /^\d{6}$/.test(cleanPincode);
 
   const deliveryFee =
     selectedSlot?.feeOverride !== undefined
@@ -86,7 +86,7 @@ export function CheckoutClient({ tenant, slots }: CheckoutClientProps) {
 
     if (!isPincodeServiceable) {
       setErrorMsg(
-        `Sorry, ${tenant.businessName} currently delivers to pincodes: ${tenant.serviceablePincodes.join(", ")}. You can also select Counter Self-Pickup.`
+        "Please enter a valid 6-digit delivery pincode (or select Counter Self-Pickup)."
       );
       return;
     }
@@ -282,6 +282,7 @@ export function CheckoutClient({ tenant, slots }: CheckoutClientProps) {
                   <input
                     required
                     type="text"
+                    placeholder="e.g. Mavoor Road, Nadakkavu, Beach Road"
                     value={address.streetArea}
                     onChange={(e) =>
                       setAddress((a) => ({ ...a, streetArea: e.target.value }))
@@ -306,11 +307,13 @@ export function CheckoutClient({ tenant, slots }: CheckoutClientProps) {
                   {isPincodeServiceable ? (
                     <p className="mt-1 inline-flex items-center gap-1 text-[11px] font-semibold text-emerald-700">
                       <CheckCircle2 className="h-3 w-3" />
-                      Serviceable area
+                      {cleanPincode.startsWith("673")
+                        ? `${tenant.city} Express Delivery`
+                        : "Doorstep Delivery Available"}
                     </p>
                   ) : (
                     <p className="mt-1 text-[11px] font-semibold text-rose-600">
-                      Outside zone (try {tenant.serviceablePincodes[0]})
+                      Enter a valid 6-digit pincode
                     </p>
                   )}
                 </div>
