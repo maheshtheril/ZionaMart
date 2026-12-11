@@ -20,7 +20,7 @@ export const STORE_TENANTS: StoreTenant[] = [
     freeDeliveryAbove: 499,
     deliveryFee: 29,
     minOrderAmount: 149,
-    supportsKhata: true,
+    supportsKhata: false,
     rating: 4.9,
     reviewCount: 420,
   },

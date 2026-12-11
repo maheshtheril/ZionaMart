@@ -520,12 +520,12 @@ export function StorefrontClient({
                   <Truck className="h-3.5 w-3.5 text-lime-200" />
                   Free delivery above ₹{tenant.freeDeliveryAbove}
                 </span>
-                {tenant.supportsKhata && (
-                  <span className="inline-flex items-center gap-1 rounded-lg bg-black/20 px-2.5 py-1">
-                    <Sparkles className="h-3.5 w-3.5 text-amber-200" />
-                    Monthly Khata & UPI Accepted
-                  </span>
-                )}
+                <span className="inline-flex items-center gap-1 rounded-lg bg-black/20 px-2.5 py-1">
+                  <Sparkles className="h-3.5 w-3.5 text-amber-200" />
+                  {tenant.supportsKhata
+                    ? "Monthly Khata & UPI Accepted"
+                    : "UPI & Cash on Delivery"}
+                </span>
               </div>
             </div>
 
