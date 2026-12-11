@@ -3,7 +3,7 @@ import { STORE_TENANTS } from "../src/lib/mock-stores";
 
 const prisma = new PrismaClient();
 
-const USER_AGENT = "Everything2U-CatalogImporter/1.0 (contact@everything2u.com)";
+const USER_AGENT = "Everything2U-CatalogImporter/2.0 (contact@everything2u.com)";
 
 interface OpenFactsProduct {
   code?: string;
@@ -24,22 +24,32 @@ interface ParsedPack {
   gramsOrMl: number;
 }
 
+const SPAM_OR_NON_INDIAN_REGEX =
+  /\b(qwert|asdf|bfgfg|ror|farb|tsdt|bpom|jalan|nomor|ocb|zigzag|lighter|cigarette|tobacco|vape|huile|liquide|vaisselle|luchtverfrisser|détachant|eau thermale|savon|crème|zitronen|myrtilles|grožđe|beurre|chocolat|au lait|sans sucre|solspre|gokshuradi|guggul|benzoyl|collagen|whey|omega-3|omega 3|fish oil|inhaler|tablet|capsule|syrup|drops|salmon|peeling solution|wasgel|melkproteïne)\b/i;
+
 function isReadableTitle(text: string): boolean {
-  if (!text || text.length < 3 || text.length > 95) return false;
-  // Filter out barcode/registration-code prefixes or Indonesian BPOM / foreign street strings
-  if (/^\d{3,}[-/\s]/.test(text) || /\b(bpom|jalan|nomor)\b/i.test(text)) return false;
-  // Require at least 3 ASCII letters and avoid purely numeric or garbled strings
+  if (!text || text.length < 4 || text.length > 95) return false;
+  if (/^\d{3,}[-/\s]/.test(text)) return false;
+  if (SPAM_OR_NON_INDIAN_REGEX.test(text)) return false;
+  if (/^(food|test|item|product)$/i.test(text.trim())) return false;
+
   const letters = text.match(/[A-Za-z]/g)?.length ?? 0;
-  if (letters < 3) return false;
-  // Filter out non-Latin scripts so Indian storefront titles render cleanly
+  if (letters < 4) return false;
+
   const nonAscii = text.match(/[^\x20-\x7E\u00A0-\u024F]/g)?.length ?? 0;
-  return nonAscii <= 2;
+  return nonAscii <= 1;
 }
 
 function cleanBrand(raw?: string): string {
   if (!raw) return "Everything2U Select";
   const first = raw.split(",")[0]?.trim() ?? "";
-  if (!first || first.length < 2 || !isReadableTitle(first + "   ")) {
+  if (
+    !first ||
+    first.length < 2 ||
+    SPAM_OR_NON_INDIAN_REGEX.test(first) ||
+    /^(unknown|\?|none|s g a|tsdt|bfgfg)$/i.test(first) ||
+    (first.match(/[A-Za-z]/g)?.length ?? 0) < 2
+  ) {
     return "Everything2U Select";
   }
   return first.slice(0, 40);
@@ -55,7 +65,9 @@ function parseQuantity(rawQty?: string): ParsedPack {
   if (!rawQty) return fallback;
 
   const normalized = rawQty.trim().replace(/\s+/g, " ");
-  const m = normalized.match(/(\d+(?:\.\d+)?)\s*(kg|g|gm|gms|grams|ml|l|ltr|litre|liters|pcs|pc|pack|tabs?|capsules?)/i);
+  const m = normalized.match(
+    /(\d+(?:\.\d+)?)\s*(kg|g|gm|gms|grams|ml|l|ltr|litre|liters|pcs|pc|pack)/i
+  );
   if (!m) {
     return {
       ...fallback,
@@ -106,34 +118,38 @@ function parseQuantity(rawQty?: string): ParsedPack {
   };
 }
 
-function mapCategory(
-  source: "FOOD" | "BEAUTY" | "PRODUCTS",
-  name: string,
-  tags: string[]
-): {
+interface CategoryMatch {
   category: string;
   emoji: string;
   bgTint: string;
   gstRate: number;
   hsnCode: string;
-} {
-  const hay = `${name} ${tags.join(" ")}`.toLowerCase();
+}
 
-  if (source === "BEAUTY") {
-    return {
-      category: "Personal Care & Beauty",
-      emoji: "🧴",
-      bgTint: "#fce7f3",
-      gstRate: 18,
-      hsnCode: "3304",
-    };
-  }
+/**
+ * Strictly classifies a product into the right supermarket aisle,
+ * returning null if the item is noisy, mis-sourced, or ambiguous.
+ */
+function classifyCleanProduct(
+  source: "FOOD" | "BEAUTY" | "PRODUCTS",
+  name: string,
+  brand: string,
+  tags: string[]
+): CategoryMatch | null {
+  const title = `${brand} ${name}`.toLowerCase();
+  const fullHay = `${title} ${tags.join(" ")}`.toLowerCase();
 
+  const looksLikeFood =
+    /\b(biscuit|cookie|cracker|wafer|chocolate|candy|toffee|chips|crisps|kurkure|namkeen|bhujia|cheese|yogurt|yoghurt|curd|paneer|butter|ghee|atta|flour|rice|dal|lentil|bread|noodle|pasta|maggi|tea|coffee|juice|cola|pepsi|coke|sprite|fresh cream|ice cream|milkshake|honey|sugar|salt|masala|spice|pickle|sauce|ketchup|jam|nutella)\b/i.test(
+      title
+    );
+
+  // 1. Household & Cleaning (must explicitly match cleaning/household items)
   if (
-    source === "PRODUCTS" ||
-    /(detergent|dishwash|cleaner|surf|vim|harpic|lizol|bleach|laundry|soap bar|tissue|napkin|disinfect|sanitizer|phenyl|mop|brush)/.test(
-      hay
-    )
+    /\b(detergent|washing powder|fabric conditioner|fabric softener|dishwash|dish wash|dish bar|vim bar|surf excel|ariel|tide|rin bar|harpic|lizol|colin|domex|phenyl|toilet cleaner|floor cleaner|glass cleaner|drain cleaner|flush tab|bleach|stain remover|air freshener|room freshener|air wick|odonil|mosquito|good knight|all out|hit spray|tissue|toilet paper|kitchen roll|paper towel|aluminium foil|cling wrap|garbage bag|trash bag|scrubber|sponge|mop|broom|surface cleanser|surface cleaner)\b/i.test(
+      title
+    ) &&
+    !looksLikeFood
   ) {
     return {
       category: "Cleaning & Household",
@@ -144,11 +160,47 @@ function mapCategory(
     };
   }
 
-  if (
-    /(shampoo|toothpaste|colgate|pepsodent|face wash|moisturiz|lotion|deodorant|perfume|body wash|hair oil|cosmetic|cream|sunscreen|lip balm|soap)/.test(
-      hay
-    )
-  ) {
+  // Never let generic OpenProductsFacts items leak into wrong categories if they aren't cleaning/beauty
+  if (source === "PRODUCTS") {
+    if (
+      /\b(hand wash|handwash|body wash|shower gel|soap|shampoo|toothpaste|deodorant|lotion|moisturizer|sanitizer)\b/i.test(
+        title
+      ) &&
+      !looksLikeFood
+    ) {
+      return {
+        category: "Personal Care & Beauty",
+        emoji: "🧴",
+        bgTint: "#fce7f3",
+        gstRate: 18,
+        hsnCode: "3304",
+      };
+    }
+    return null;
+  }
+
+  // 2. Personal Care & Beauty (reject any food items mis-uploaded to OpenBeautyFacts)
+  if (source === "BEAUTY") {
+    if (looksLikeFood) return null;
+    if (
+      /\b(shampoo|conditioner|soap|body wash|shower gel|face wash|cleanser|toothpaste|toothbrush|mouthwash|lotion|moisturiz|body milk|sunscreen|deodorant|roll on|perfume|hair oil|hair colour|hair color|hair mask|hair serum|absolut repair|face cream|night cream|day cream|dark spot|cream|talc|shaving|razor|sanitary|lipstick|kajal|mascara|lip balm|hand wash|handwash|sanitizer|serum|toner|scrub)\b/i.test(
+        title
+      )
+    ) {
+      return {
+        category: "Personal Care & Beauty",
+        emoji: "🧴",
+        bgTint: "#fce7f3",
+        gstRate: 18,
+        hsnCode: "3304",
+      };
+    }
+    return null;
+  }
+
+  // From here on, source === "FOOD"
+  // If a hair oil / soap sneaked into OpenFoodFacts India, put it in Personal Care (not Oils & Ghee!)
+  if (/\b(hair oil|body oil|massage oil|soap|shampoo|toothpaste|face wash|body lotion)\b/i.test(title)) {
     return {
       category: "Personal Care & Beauty",
       emoji: "🧴",
@@ -157,8 +209,49 @@ function mapCategory(
       hsnCode: "3304",
     };
   }
+  if (/\bparachute\b/i.test(title) && !/\b(cooking|edible|100% pure)\b/i.test(title)) {
+    return {
+      category: "Personal Care & Beauty",
+      emoji: "🧴",
+      bgTint: "#fce7f3",
+      gstRate: 18,
+      hsnCode: "3305",
+    };
+  }
 
-  if (/(ghee|cooking oil|sunflower oil|mustard oil|olive oil|groundnut oil|coconut oil|sesame oil|refined oil|vanaspati|oils-and-fats)/.test(hay)) {
+  // Health drinks (Bournvita / Horlicks) before Cadbury chocolate check
+  if (/\b(bournvita|bourn vita|horlicks|boost|complan)\b/i.test(title)) {
+    return {
+      category: "Tea, Coffee & Beverages",
+      emoji: "☕",
+      bgTint: "#ede9fe",
+      gstRate: 12,
+      hsnCode: "1901",
+    };
+  }
+
+  // 3. Snacks, Biscuits, Chocolates, Condiments & Instant Food FIRST
+  //    (prevents "Dairy Milk" -> Dairy, "Kurkure Masala" -> Staples, "Tangy Tomato Chips" -> Fruits & Veg)
+  if (
+    /\b(chip|chips|wafer|wafers|crisp|crisps|kurkure|puffcorn|lays|lay's|pringles|doritos|cheetos|bingo|balaji|haldiram|bikaji|namkeen|bhujia|sev|mixture|chakli|bakarwadi|makhana|popcorn|chocolate|dairy milk|5 star|kitkat|perk|munch|cadbury|ferrero|nutella|candy|candies|toffee|gummy|biscuit|biscuits|cookie|cookies|cracker|crackers|rusk|oreo|parle|britannia|bourbon|marie|good day|hide & seek|dark fantasy|noodle|noodles|maggi|yippee|pasta|macaroni|ketchup|sauce|mayo|mayonnaise|vinegar|jam|peanut butter|almond butter|spread|pickle|achaar|papad|almond|almonds|badam|cashew|kaju|pistachio|pista|walnut|raisin|dates|dry fruit|cornflakes|chocos|muesli)\b/i.test(
+      title
+    )
+  ) {
+    return {
+      category: "Snacks & Gourmet",
+      emoji: "🍪",
+      bgTint: "#ffedd5",
+      gstRate: 12,
+      hsnCode: "1905",
+    };
+  }
+
+  // 4. Oils & Ghee (cooking oils & ghee only)
+  if (
+    /\b(ghee|sunflower oil|mustard oil|groundnut oil|olive oil|gingelly oil|sesame oil|rice bran oil|soyabean oil|soya oil|canola oil|refined oil|cooking oil|vegetable oil|coconut oil)\b/i.test(
+      title
+    )
+  ) {
     return {
       category: "Oils & Ghee",
       emoji: "🫒",
@@ -168,17 +261,13 @@ function mapCategory(
     };
   }
 
-  if (/(milk|paneer|curd|yogurt|dahi|butter|cheese|bread|bun|pav|bakery|rusk|croissant|dairy|amul|nandini)/.test(hay)) {
-    return {
-      category: "Dairy & Bakery",
-      emoji: "🥛",
-      bgTint: "#e0f2fe",
-      gstRate: 5,
-      hsnCode: "0401",
-    };
-  }
-
-  if (/(tea|chai|coffee|nescafe|bru|tata tea|juice|cola|pepsi|coke|sprite|drink|beverage|squash|horlicks|bournvita|water|soda)/.test(hay)) {
+  // 5. Tea, Coffee & Beverages
+  if (
+    /\b(tea|chai|green tea|masala tea|coffee|nescafe|bru|espresso|juice|nectar|tropicana|real fruit|b natural|paper boat|maaza|slice|frooti|coca-cola|coca cola|coke|pepsi|sprite|fanta|thums up|limca|mirinda|mountain dew|7up|energy drink|red bull|monster|hell energy|gatorade|bournvita|horlicks|boost|complan|squash|sharbat|rooh afza|mineral water|sparkling water|soda|soft drink|drink)\b/i.test(
+      title
+    ) &&
+    !/\b(chocolate|vinegar|oil|ghee)\b/i.test(title)
+  ) {
     return {
       category: "Tea, Coffee & Beverages",
       emoji: "☕",
@@ -188,17 +277,31 @@ function mapCategory(
     };
   }
 
-  if (/(fresh fruit|fresh vegetable|tomato|potato|onion|banana|apple|mango|orange|spinach|carrot|cucumber|fruits-and-vegetables)/.test(hay)) {
+  // 6. Dairy & Bakery
+  if (
+    /\b(milk|doodh|curd|dahi|yogurt|yoghurt|lassi|chaas|buttermilk|paneer|cheese|mozzarella|cheddar|butter|fresh cream|whipping cream|bread|loaf|pav|bun|toast|croissant|muffin|cake|khari)\b/i.test(
+      title
+    ) &&
+    !/\b(peanut butter|almond butter|cocoa butter|chocolate|dairy milk|body)\b/i.test(title)
+  ) {
     return {
-      category: "Fruits & Vegetables",
-      emoji: "🥬",
-      bgTint: "#dcfce7",
-      gstRate: 0,
-      hsnCode: "0709",
+      category: "Dairy & Bakery",
+      emoji: "🥛",
+      bgTint: "#e0f2fe",
+      gstRate: 5,
+      hsnCode: "0401",
     };
   }
 
-  if (/(rice|basmati|sona masoori|atta|wheat|flour|maida|besan|dal|lentil|pulse|rajma|chana|sugar|jaggery|salt|masala|spice|turmeric|chilli|cumin|oats|muesli|cornflakes|poha|suji|rava|semolina|pulses|cereals|flours)/.test(hay)) {
+  // 7. Staples, Rice & Dal
+  if (
+    /\b(rice|basmati|sona masoori|kolam|atta|chakki|wheat flour|besan|maida|suji|sooji|rava|semolina|poha|dal|toor|tuar|arhar|moong|masoor|urad|chana|rajma|kabuli|lentil|pulse|sugar|jaggery|gud|salt|namak|turmeric|haldi|chilli powder|mirch|coriander powder|dhania|jeera|cumin|garam masala|cardamom|elaichi|clove|black pepper|spice|masala|oats|quinoa|dalia|vermicelli|sattu|honey)\b/i.test(
+      title
+    ) ||
+    fullHay.includes("en:rices") ||
+    fullHay.includes("en:pulses") ||
+    fullHay.includes("en:flours")
+  ) {
     return {
       category: "Staples, Rice & Dal",
       emoji: "🌾",
@@ -208,13 +311,8 @@ function mapCategory(
     };
   }
 
-  return {
-    category: "Snacks & Gourmet",
-    emoji: "🍪",
-    bgTint: "#ffedd5",
-    gstRate: 12,
-    hsnCode: "1905",
-  };
+  // Skip anything ambiguous instead of dumping it into the wrong aisle
+  return null;
 }
 
 function stableHash(str: string): number {
@@ -241,14 +339,12 @@ function estimatePrices(code: string, category: string, gramsOrMl: number) {
       ? 28
       : category === "Staples, Rice & Dal"
       ? 18
-      : category === "Fruits & Vegetables"
-      ? 10
       : 38;
 
   const clampedSize = Math.min(5000, Math.max(40, gramsOrMl));
   const raw = (clampedSize / 100) * basePer100g * (0.75 + (hash % 55) / 100);
   const mrp = Math.max(15, Math.min(2499, Math.round(raw / 5) * 5));
-  const discountPct = 5 + (hash % 14); // 5% to 18% off
+  const discountPct = 5 + (hash % 14);
   const sellingPrice = Math.max(10, Math.round((mrp * (100 - discountPct)) / 100));
   const stockCount = 15 + (hash % 75);
 
@@ -267,13 +363,13 @@ async function fetchJsonWithRetry(url: string): Promise<{ products?: OpenFactsPr
       clearTimeout(timer);
       if (!res.ok) {
         if (attempt === 3) return {};
-        await new Promise((r) => setTimeout(r, 1200 * attempt));
+        await new Promise((r) => setTimeout(r, 1000 * attempt));
         continue;
       }
       return (await res.json()) as { products?: OpenFactsProduct[] };
     } catch {
       if (attempt === 3) return {};
-      await new Promise((r) => setTimeout(r, 1200 * attempt));
+      await new Promise((r) => setTimeout(r, 1000 * attempt));
     }
   }
   return {};
@@ -302,7 +398,7 @@ async function runImport() {
       source: "FOOD",
       baseUrl: "https://in.openfoodfacts.org/api/v2/search",
       queryParams: "countries_tags_en=india&sort_by=unique_scans_n&page_size=100",
-      pages: 4,
+      pages: 6,
       label: "OpenFoodFacts India (Popular)",
     },
     {
@@ -317,7 +413,7 @@ async function runImport() {
       baseUrl: "https://in.openfoodfacts.org/api/v2/search",
       queryParams: "countries_tags_en=india&categories_tags_en=cereals-and-potatoes&sort_by=unique_scans_n&page_size=100",
       pages: 3,
-      label: "OpenFoodFacts India (Staples & Grains)",
+      label: "OpenFoodFacts India (Staples)",
     },
     {
       source: "FOOD",
@@ -325,13 +421,6 @@ async function runImport() {
       queryParams: "countries_tags_en=india&categories_tags_en=fats&sort_by=unique_scans_n&page_size=100",
       pages: 2,
       label: "OpenFoodFacts India (Oils & Fats)",
-    },
-    {
-      source: "FOOD",
-      baseUrl: "https://in.openfoodfacts.org/api/v2/search",
-      queryParams: "countries_tags_en=india&categories_tags_en=fruits-and-vegetables-based-foods&sort_by=unique_scans_n&page_size=100",
-      pages: 2,
-      label: "OpenFoodFacts India (Fruits & Veg)",
     },
     {
       source: "FOOD",
@@ -347,6 +436,14 @@ async function runImport() {
       pages: 3,
       label: "OpenFoodFacts India (Beverages)",
     },
+    // Targeted Indian staples & household brands so those aisles are well-stocked
+    {
+      source: "FOOD",
+      baseUrl: "https://in.openfoodfacts.org/api/v2/search",
+      queryParams: "brands_tags=tata-sampann,aashirvaad,india-gate,daawat,fortune,everest,mdh,tata-salt&page_size=100",
+      pages: 2,
+      label: "Indian Staple Brands",
+    },
     {
       source: "BEAUTY",
       baseUrl: "https://world.openbeautyfacts.org/api/v2/search",
@@ -357,9 +454,23 @@ async function runImport() {
     {
       source: "PRODUCTS",
       baseUrl: "https://world.openproductsfacts.org/api/v2/search",
-      queryParams: "sort_by=unique_scans_n&page_size=100",
+      queryParams: "countries_tags_en=india&sort_by=unique_scans_n&page_size=100",
       pages: 3,
-      label: "OpenProductsFacts Household",
+      label: "OpenProductsFacts India",
+    },
+    {
+      source: "PRODUCTS",
+      baseUrl: "https://world.openproductsfacts.org/api/v2/search",
+      queryParams: "categories_tags_en=detergents&sort_by=unique_scans_n&page_size=100",
+      pages: 2,
+      label: "OpenProductsFacts Detergents",
+    },
+    {
+      source: "PRODUCTS",
+      baseUrl: "https://world.openproductsfacts.org/api/v2/search",
+      queryParams: "brands_tags=dettol,surf-excel,vim,harpic,lizol,ariel,tide&page_size=100",
+      pages: 1,
+      label: "Indian Household Brands",
     },
   ];
 
@@ -399,7 +510,8 @@ async function runImport() {
     sortOrder: number;
   }[] = [];
 
-  const fields = "code,product_name,product_name_en,brands,quantity,image_front_small_url,image_front_url,categories_tags,labels_tags";
+  const fields =
+    "code,product_name,product_name_en,brands,quantity,image_front_small_url,image_front_url,categories_tags,labels_tags";
 
   for (const batch of batches) {
     console.log(`Fetching ${batch.label}...`);
@@ -425,7 +537,9 @@ async function runImport() {
         if (seenNames.has(nameKey)) continue;
 
         const tags = [...(item.categories_tags ?? []), ...(item.labels_tags ?? [])];
-        const mapped = mapCategory(batch.source, rawName, tags);
+        const mapped = classifyCleanProduct(batch.source, rawName, brand, tags);
+        if (!mapped) continue;
+
         const pack = parseQuantity(item.quantity);
         const { mrp, sellingPrice, stockCount } = estimatePrices(
           code,
@@ -433,7 +547,8 @@ async function runImport() {
           pack.gramsOrMl
         );
 
-        const isOrganic = tags.some((t) => t.includes("organic")) || /\borganic\b/i.test(rawName);
+        const isOrganic =
+          tags.some((t) => t.includes("organic")) || /\borganic\b/i.test(rawName);
         const productId = `${dbTenant.slug}-of-${code}`;
         const keywords = Array.from(
           new Set(
@@ -483,15 +598,15 @@ async function runImport() {
         });
       }
 
-      console.log(`  Page ${page}/${batch.pages}: +${addedThisPage} clean products (total ${productRows.length})`);
-      // Polite pause between pages to avoid rate limiting
-      await new Promise((r) => setTimeout(r, 600));
+      console.log(
+        `  Page ${page}/${batch.pages}: +${addedThisPage} clean products (total ${productRows.length})`
+      );
+      await new Promise((r) => setTimeout(r, 450));
     }
   }
 
-  console.log(`\nInserting ${productRows.length} products into Postgres...`);
+  console.log(`\nInserting ${productRows.length} clean products into Postgres...`);
 
-  // Clear previously imported OpenFacts rows so re-runs stay clean & up to date
   await prisma.groceryProduct.deleteMany({
     where: {
       tenantId: dbTenant.id,
@@ -509,7 +624,9 @@ async function runImport() {
       data: variantRows.slice(i, i + CHUNK),
       skipDuplicates: true,
     });
-    console.log(`  Inserted ${Math.min(i + CHUNK, productRows.length)} / ${productRows.length}`);
+    console.log(
+      `  Inserted ${Math.min(i + CHUNK, productRows.length)} / ${productRows.length}`
+    );
   }
 
   const counts = await prisma.groceryProduct.groupBy({
