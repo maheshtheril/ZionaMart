@@ -1,5 +1,6 @@
 import { notFound } from "next/navigation";
 import { CheckoutClient } from "@/components/CheckoutClient";
+import { isRazorpayConfigured } from "@/lib/razorpay";
 import { getStoreCatalog } from "@/lib/store-repository";
 
 export const dynamic = "force-dynamic";
@@ -14,5 +15,11 @@ export default async function CheckoutPage({
     notFound();
   }
 
-  return <CheckoutClient tenant={catalog.tenant} slots={catalog.slots} />;
+  return (
+    <CheckoutClient
+      tenant={catalog.tenant}
+      slots={catalog.slots}
+      razorpayEnabled={isRazorpayConfigured()}
+    />
+  );
 }

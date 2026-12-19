@@ -10,9 +10,16 @@ import {
 } from "@/lib/auth";
 import { checkRateLimit, getClientIp } from "@/lib/rate-limit";
 import {
+  attachRazorpayOrderId,
   createOnlineOrder,
   listOrdersForTenant,
+  updateOrderStatus,
 } from "@/lib/store-repository";
+import {
+  createRazorpayOrder,
+  getRazorpayKeyId,
+  isRazorpayConfigured,
+} from "@/lib/razorpay";
 
 export const dynamic = "force-dynamic";
 
@@ -122,14 +129,63 @@ export async function POST(
     }
 
     const existingIds = getCustomerOrderIds();
+    let finalOrder = result.order;
+    let razorpayPayload:
+      | {
+          keyId: string;
+          orderId: string;
+          amount: number;
+          currency: string;
+        }
+      | undefined;
+
+    if (finalOrder.paymentMethod === "UPI" && isRazorpayConfigured()) {
+      const keyId = getRazorpayKeyId();
+      try {
+        const rzpOrder = await createRazorpayOrder({
+          amountInInr: finalOrder.grandTotal,
+          receipt: finalOrder.orderNumber,
+          notes: {
+            orderId: finalOrder.id,
+            orderNumber: finalOrder.orderNumber,
+            tenantSlug: finalOrder.tenantSlug,
+          },
+        });
+        const attached = await attachRazorpayOrderId(finalOrder.id, rzpOrder.id);
+        if (attached) {
+          finalOrder = attached;
+        }
+        if (keyId) {
+          razorpayPayload = {
+            keyId,
+            orderId: rzpOrder.id,
+            amount: rzpOrder.amount,
+            currency: rzpOrder.currency,
+          };
+        }
+      } catch (rzpErr) {
+        // Restore inventory cleanly if payment gateway initialization fails
+        await updateOrderStatus(finalOrder.id, "CANCELLED").catch(() => null);
+        const msg =
+          rzpErr instanceof Error
+            ? rzpErr.message
+            : "Could not initialize Razorpay checkout. Please retry.";
+        return NextResponse.json({ success: false, error: msg }, { status: 502 });
+      }
+    }
+
     const cookieVal = buildCustomerOrdersCookieValue(
       existingIds,
-      result.order.id,
+      finalOrder.id,
       secret
     );
 
     const res = NextResponse.json(
-      { success: true, order: result.order },
+      {
+        success: true,
+        order: finalOrder,
+        ...(razorpayPayload ? { razorpay: razorpayPayload } : {}),
+      },
       { status: 201 }
     );
     res.cookies.set(CUSTOMER_COOKIE_NAME, cookieVal, getCustomerCookieOptions());

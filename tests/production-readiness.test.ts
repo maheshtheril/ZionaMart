@@ -1,3 +1,4 @@
+import crypto from "node:crypto";
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
@@ -16,6 +17,11 @@ import {
   roundMoney,
 } from "../src/lib/order-rules";
 import { checkRateLimit } from "../src/lib/rate-limit";
+import {
+  toPaise,
+  verifyRazorpayPaymentSignature,
+  verifyRazorpayWebhookSignature,
+} from "../src/lib/razorpay";
 import { buildUpiPaymentLink } from "../src/lib/upi";
 
 const TEST_SECRET = "unit-test-secret-key-at-least-32-chars";
@@ -134,4 +140,78 @@ test("buildUpiPaymentLink builds valid NPCI query string", () => {
   assert.ok(link.includes("pa=shop%40okaxis"));
   assert.ok(link.includes("am=249.50"));
   assert.ok(link.includes("cu=INR"));
+});
+
+test("toPaise converts INR accurately and rejects non-positive amounts", () => {
+  assert.equal(toPaise(249.5), 24950);
+  assert.equal(toPaise(19.99), 1999);
+  assert.throws(() => toPaise(0));
+  assert.throws(() => toPaise(-10));
+});
+
+test("verifyRazorpayPaymentSignature validates authentic signatures and rejects tampering", () => {
+  const secret = "rzp_test_secret_123456";
+  const razorpayOrderId = "order_P9abc123";
+  const razorpayPaymentId = "pay_P9xyz789";
+  const validSig = crypto
+    .createHmac("sha256", secret)
+    .update(`${razorpayOrderId}|${razorpayPaymentId}`)
+    .digest("hex");
+
+  assert.equal(
+    verifyRazorpayPaymentSignature({
+      razorpayOrderId,
+      razorpayPaymentId,
+      razorpaySignature: validSig,
+      keySecret: secret,
+    }),
+    true
+  );
+
+  assert.equal(
+    verifyRazorpayPaymentSignature({
+      razorpayOrderId: "order_tampered",
+      razorpayPaymentId,
+      razorpaySignature: validSig,
+      keySecret: secret,
+    }),
+    false
+  );
+
+  assert.equal(
+    verifyRazorpayPaymentSignature({
+      razorpayOrderId,
+      razorpayPaymentId,
+      razorpaySignature: `${validSig.slice(0, -1)}0`,
+      keySecret: secret,
+    }),
+    false
+  );
+});
+
+test("verifyRazorpayWebhookSignature validates raw webhook payload signature", () => {
+  const webhookSecret = "whsec_test_secret_abcdef";
+  const rawBody = JSON.stringify({ event: "payment.captured", payload: {} });
+  const validSig = crypto
+    .createHmac("sha256", webhookSecret)
+    .update(rawBody)
+    .digest("hex");
+
+  assert.equal(
+    verifyRazorpayWebhookSignature({
+      rawBody,
+      signature: validSig,
+      webhookSecret,
+    }),
+    true
+  );
+
+  assert.equal(
+    verifyRazorpayWebhookSignature({
+      rawBody: rawBody + " ",
+      signature: validSig,
+      webhookSecret,
+    }),
+    false
+  );
 });

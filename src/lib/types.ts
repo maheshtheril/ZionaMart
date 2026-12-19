@@ -138,7 +138,7 @@ export interface OnlineOrder {
   deliveryMode: DeliveryMode;
   deliverySlotLabel: string;
   paymentMethod: PaymentMethod;
-  paymentStatus: "PAID" | "PENDING_VERIFICATION" | "PAY_ON_DELIVERY" | "KHATA_CREDIT";
+  paymentStatus: "PAID" | "PENDING_VERIFICATION" | "PAY_ON_DELIVERY" | "KHATA_CREDIT" | "FAILED";
   customer: CustomerAddress;
   items: OnlineOrderItem[];
   mrpTotal: number;
@@ -148,4 +148,8 @@ export interface OnlineOrder {
   grandTotal: number;
   notes?: string;
   upiLink?: string;
+  razorpayOrderId?: string;
+  razorpayPaymentId?: string;
+  paymentFailureReason?: string;
+  paidAt?: string;
 }

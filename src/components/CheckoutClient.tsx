@@ -22,14 +22,20 @@ import {
   PaymentMethod,
   StoreTenant,
 } from "@/lib/types";
+import { openRazorpayCheckout } from "@/lib/razorpay-client";
 import { useCart } from "./CartContext";
 
 interface CheckoutClientProps {
   tenant: StoreTenant;
   slots: DeliverySlot[];
+  razorpayEnabled?: boolean;
 }
 
-export function CheckoutClient({ tenant, slots }: CheckoutClientProps) {
+export function CheckoutClient({
+  tenant,
+  slots,
+  razorpayEnabled = false,
+}: CheckoutClientProps) {
   const router = useRouter();
   const {
     isHydrated,
@@ -120,6 +126,23 @@ export function CheckoutClient({ tenant, slots }: CheckoutClientProps) {
 
       recordOrderId(tenant.slug, data.order.id);
       clearCart(tenant.slug);
+
+      if (data.razorpay) {
+        await openRazorpayCheckout({
+          razorpay: data.razorpay,
+          order: data.order,
+          businessName: tenant.businessName,
+          accentColor: tenant.accentColor,
+          onVerified: () => {
+            router.push(`/${tenant.slug}/orders/${data.order.id}`);
+          },
+          onDismissOrPending: () => {
+            router.push(`/${tenant.slug}/orders/${data.order.id}?pay=pending`);
+          },
+        });
+        return;
+      }
+
       router.push(`/${tenant.slug}/orders/${data.order.id}`);
     } catch {
       setErrorMsg("Network error while placing order. Please retry.");
@@ -401,10 +424,14 @@ export function CheckoutClient({ tenant, slots }: CheckoutClientProps) {
                 >
                   <QrCode className="h-5 w-5 text-lime-700" />
                   <p className="mt-2 text-xs font-extrabold text-slate-900">
-                    UPI QR / GPay
+                    {razorpayEnabled
+                      ? "Online Pay (UPI / Cards)"
+                      : "UPI QR / GPay"}
                   </p>
                   <p className="mt-0.5 text-[11px] text-slate-500">
-                    Instant dynamic UPI QR to store
+                    {razorpayEnabled
+                      ? "GPay, PhonePe, Cards & NetBanking"
+                      : "Instant dynamic UPI QR to store"}
                   </p>
                 </button>
 

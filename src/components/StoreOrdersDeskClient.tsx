@@ -294,9 +294,20 @@ export function StoreOrdersDeskClient({
                         >
                           {order.status.replaceAll("_", " ")}
                         </span>
-                        <span className="rounded-full bg-amber-100 px-2.5 py-0.5 text-[10px] font-bold text-amber-800">
+                        <span
+                          className={`rounded-full px-2.5 py-0.5 text-[10px] font-bold ${
+                            order.paymentStatus === "PAID"
+                              ? "bg-emerald-100 text-emerald-800"
+                              : order.paymentStatus === "FAILED"
+                              ? "bg-rose-100 text-rose-800"
+                              : "bg-amber-100 text-amber-800"
+                          }`}
+                        >
                           {order.paymentMethod} •{" "}
                           {order.paymentStatus.replaceAll("_", " ")}
+                          {order.razorpayPaymentId
+                            ? ` (${order.razorpayPaymentId})`
+                            : ""}
                         </span>
                       </div>
                       <p className="mt-1 text-xs text-slate-600">
@@ -383,7 +394,8 @@ export function StoreOrdersDeskClient({
                     </button>
 
                     {order.paymentMethod === "UPI" &&
-                      order.paymentStatus === "PENDING_VERIFICATION" &&
+                      (order.paymentStatus === "PENDING_VERIFICATION" ||
+                        order.paymentStatus === "FAILED") &&
                       order.status !== "CANCELLED" && (
                         <button
                           type="button"

@@ -11,7 +11,7 @@ export const STORE_TENANTS: StoreTenant[] = [
     address: "Kozhikode (Calicut), Kerala 673001",
     phone: "+91 98450 11223",
     whatsappNumber: "919845011223",
-    upiId: "vipeeshdevagiri8-3@okaxis",
+    upiId: "vipeeshdevagiriok8-3@okaxis",
     serviceablePincodes: ["673001", "673002", "673003", "673004", "673005", "673006", "673008", "673011", "673016", "673017"],
     accentColor: "#4d7c0f",
     accentDarkColor: "#365314",

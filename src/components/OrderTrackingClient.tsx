@@ -5,16 +5,21 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { QRCodeSVG } from "qrcode.react";
 import {
+  AlertCircle,
   ArrowLeft,
+  BadgeCheck,
   CheckCircle2,
   ClipboardList,
+  CreditCard,
   MessageCircle,
   PackageCheck,
   RefreshCw,
   RotateCcw,
+  ShieldCheck,
   Smartphone,
   Truck,
 } from "lucide-react";
+import { openRazorpayCheckout } from "@/lib/razorpay-client";
 import { OnlineOrder, OrderStatus, StoreTenant } from "@/lib/types";
 import { useCart } from "./CartContext";
 
@@ -22,6 +27,7 @@ interface OrderTrackingClientProps {
   tenant: StoreTenant;
   initialOrder: OnlineOrder;
   accessToken?: string;
+  razorpayEnabled?: boolean;
 }
 
 const STEPS: { key: OrderStatus; label: string; sub: string }[] = [
@@ -39,12 +45,53 @@ export function OrderTrackingClient({
   tenant,
   initialOrder,
   accessToken,
+  razorpayEnabled = false,
 }: OrderTrackingClientProps) {
   const [order, setOrder] = useState<OnlineOrder>(initialOrder);
   const [refreshing, setRefreshing] = useState(false);
   const [refreshError, setRefreshError] = useState<string | null>(null);
+  const [payBusy, setPayBusy] = useState(false);
+  const [payMessage, setPayMessage] = useState<string | null>(null);
   const router = useRouter();
   const { replaceCart, setCartOpen } = useCart();
+
+  const handlePayWithRazorpay = async () => {
+    setPayBusy(true);
+    setPayMessage(null);
+    try {
+      const qs = accessToken ? `?token=${encodeURIComponent(accessToken)}` : "";
+      const res = await fetch(`/api/orders/${order.id}/razorpay${qs}`, {
+        method: "POST",
+      });
+      const data = await res.json();
+      if (!res.ok || !data.success || !data.razorpay) {
+        setPayMessage(data.error || "Unable to open Razorpay Checkout.");
+        setPayBusy(false);
+        return;
+      }
+
+      await openRazorpayCheckout({
+        razorpay: data.razorpay,
+        order,
+        businessName: tenant.businessName,
+        accentColor: tenant.accentColor,
+        accessToken,
+        onVerified: (updatedOrder) => {
+          setOrder(updatedOrder);
+          setPayMessage(null);
+          setPayBusy(false);
+        },
+        onDismissOrPending: (msg) => {
+          if (msg) setPayMessage(msg);
+          setPayBusy(false);
+          fetchLatest();
+        },
+      });
+    } catch {
+      setPayMessage("Network error initializing Razorpay payment.");
+      setPayBusy(false);
+    }
+  };
 
   const fetchLatest = async () => {
     setRefreshing(true);
@@ -222,35 +269,117 @@ export function OrderTrackingClient({
         </section>
 
         <div className="mt-6 grid gap-6 md:grid-cols-5">
-          {/* UPI QR / Payment Card */}
+          {/* Payment Card (Razorpay Verified / Pending / Legacy UPI QR Fallback) */}
           <div className="space-y-4 md:col-span-2">
-            {order.upiLink && order.paymentMethod === "UPI" && (
-              <div className="rounded-2xl border border-slate-200 bg-white p-5 text-center shadow-xs">
-                <h3 className="text-sm font-extrabold text-slate-900">
-                  Scan & Pay via UPI
-                </h3>
-                <p className="mt-0.5 text-[11px] text-slate-500">
-                  Direct to {tenant.upiId}
-                </p>
-
-                <div className="mt-4 inline-flex rounded-2xl border border-slate-200 bg-white p-3">
-                  <QRCodeSVG value={order.upiLink} size={160} />
+            {order.paymentMethod === "UPI" &&
+              order.paymentStatus === "PAID" && (
+                <div className="rounded-2xl border border-emerald-200 bg-emerald-50 p-5 shadow-xs">
+                  <div className="flex items-center gap-2 text-emerald-800">
+                    <BadgeCheck className="h-5 w-5 shrink-0" />
+                    <h3 className="text-sm font-extrabold">
+                      Payment Verified
+                    </h3>
+                  </div>
+                  <p className="mt-1.5 text-xs font-semibold text-emerald-900">
+                    ₹{order.grandTotal} paid online
+                    {order.razorpayPaymentId
+                      ? ` • Ref: ${order.razorpayPaymentId}`
+                      : ""}
+                  </p>
+                  {order.paidAt && (
+                    <p className="mt-0.5 text-[11px] text-emerald-700">
+                      Confirmed on {new Date(order.paidAt).toLocaleString("en-IN")}
+                    </p>
+                  )}
                 </div>
+              )}
 
-                <p className="mt-3 text-lg font-extrabold text-slate-900">
-                  ₹{order.grandTotal}
-                </p>
+            {order.paymentMethod === "UPI" &&
+              order.paymentStatus !== "PAID" &&
+              order.status !== "CANCELLED" &&
+              (razorpayEnabled || Boolean(order.razorpayOrderId)) && (
+                <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-xs">
+                  <div className="flex items-center justify-between">
+                    <h3 className="flex items-center gap-1.5 text-sm font-extrabold text-slate-900">
+                      <CreditCard
+                        className="h-4 w-4"
+                        style={{ color: tenant.accentColor }}
+                      />
+                      Complete Online Payment
+                    </h3>
+                    <span
+                      className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${
+                        order.paymentStatus === "FAILED"
+                          ? "bg-rose-100 text-rose-700"
+                          : "bg-amber-100 text-amber-800"
+                      }`}
+                    >
+                      {order.paymentStatus === "FAILED" ? "FAILED" : "PAYMENT DUE"}
+                    </span>
+                  </div>
 
-                <a
-                  href={order.upiLink}
-                  className="mt-3 inline-flex w-full items-center justify-center gap-1.5 rounded-xl px-4 py-2.5 text-xs font-bold text-white shadow-sm"
-                  style={{ backgroundColor: tenant.accentColor }}
-                >
-                  <Smartphone className="h-4 w-4" />
-                  Open GPay / PhonePe / Paytm
-                </a>
-              </div>
-            )}
+                  <p className="mt-2 text-2xl font-extrabold text-slate-900">
+                    ₹{order.grandTotal}
+                  </p>
+                  <p className="mt-0.5 text-[11px] text-slate-500">
+                    Pay securely via Razorpay (UPI, GPay, PhonePe, Cards, NetBanking)
+                  </p>
+
+                  {(payMessage || order.paymentFailureReason) && (
+                    <div className="mt-3 flex items-start gap-2 rounded-xl border border-rose-200 bg-rose-50 p-2.5 text-[11px] font-semibold text-rose-800">
+                      <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+                      <span>{payMessage || order.paymentFailureReason}</span>
+                    </div>
+                  )}
+
+                  <button
+                    type="button"
+                    disabled={payBusy}
+                    onClick={handlePayWithRazorpay}
+                    className="mt-4 inline-flex w-full items-center justify-center gap-2 rounded-xl px-4 py-3 text-xs font-extrabold text-white shadow-sm transition-opacity hover:opacity-95 disabled:opacity-60"
+                    style={{ backgroundColor: tenant.accentColor }}
+                  >
+                    <ShieldCheck className="h-4 w-4" />
+                    {payBusy
+                      ? "Opening Razorpay..."
+                      : order.paymentStatus === "FAILED"
+                      ? `Retry Payment • ₹${order.grandTotal}`
+                      : `Pay ₹${order.grandTotal} Now`}
+                  </button>
+                </div>
+              )}
+
+            {order.upiLink &&
+              order.paymentMethod === "UPI" &&
+              order.paymentStatus !== "PAID" &&
+              !razorpayEnabled &&
+              !order.razorpayOrderId && (
+                <div className="rounded-2xl border border-slate-200 bg-white p-5 text-center shadow-xs">
+                  <h3 className="text-sm font-extrabold text-slate-900">
+                    Scan & Pay via UPI
+                  </h3>
+                  <p className="mt-0.5 text-[11px] text-slate-500">
+                    Direct to {tenant.upiId}
+                  </p>
+
+                  <div className="mt-4 inline-flex rounded-2xl border border-slate-200 bg-white p-3">
+                    <QRCodeSVG value={order.upiLink} size={160} />
+                  </div>
+
+                  <p className="mt-3 text-lg font-extrabold text-slate-900">
+                    ₹{order.grandTotal}
+                  </p>
+
+                  <a
+                    href={order.upiLink}
+                    className="mt-3 inline-flex w-full items-center justify-center gap-1.5 rounded-xl px-4 py-2.5 text-xs font-bold text-white shadow-sm"
+                    style={{ backgroundColor: tenant.accentColor }}
+                  >
+                    <Smartphone className="h-4 w-4" />
+                    Open GPay / PhonePe / Paytm
+                  </a>
+                </div>
+              )}
 
             <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-xs">
               <h3 className="text-xs font-extrabold uppercase tracking-wider text-slate-500">

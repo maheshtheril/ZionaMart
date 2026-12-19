@@ -25,6 +25,7 @@ import {
   OrderStatus,
   StoreTenant,
 } from "./types";
+import { isRazorpayConfigured } from "./razorpay";
 import { buildUpiPaymentLink } from "./upi";
 
 const DATA_DIR = path.join(process.cwd(), ".data");
@@ -229,6 +230,10 @@ function mapDbOrder(row: {
   grandTotal: number;
   notes: string | null;
   upiLink: string | null;
+  razorpayOrderId: string | null;
+  razorpayPaymentId: string | null;
+  paymentFailureReason: string | null;
+  paidAt: Date | null;
   items: {
     productId: string;
     variantId: string;
@@ -282,6 +287,10 @@ function mapDbOrder(row: {
     grandTotal: row.grandTotal,
     notes: row.notes ?? undefined,
     upiLink: row.upiLink ?? undefined,
+    razorpayOrderId: row.razorpayOrderId ?? undefined,
+    razorpayPaymentId: row.razorpayPaymentId ?? undefined,
+    paymentFailureReason: row.paymentFailureReason ?? undefined,
+    paidAt: row.paidAt ? row.paidAt.toISOString() : undefined,
   };
 }
 
@@ -724,7 +733,7 @@ export async function createOnlineOrder(input: {
     const now = new Date().toISOString();
 
     const upiLink =
-      input.paymentMethod === "UPI"
+      input.paymentMethod === "UPI" && !isRazorpayConfigured()
         ? buildUpiPaymentLink({
             upiId: tenant.upiId,
             payeeName: tenant.businessName,
@@ -835,7 +844,7 @@ export async function createOnlineOrder(input: {
 
       const orderNumber = generateOrderNumber(tenant.slug);
       const upiLink =
-        input.paymentMethod === "UPI"
+        input.paymentMethod === "UPI" && !isRazorpayConfigured()
           ? buildUpiPaymentLink({
               upiId: tenant.upiId,
               payeeName: tenant.businessName,
@@ -1033,8 +1042,201 @@ export async function markOrderPaymentPaid(
 
   const updated = await prisma.onlineOrder.update({
     where: { id: orderId },
-    data: { paymentStatus: "PAID" },
+    data: {
+      paymentStatus: "PAID",
+      paymentFailureReason: null,
+      paidAt: current.paidAt ?? new Date(),
+    },
     include: { items: true },
   });
   return { order: mapDbOrder(updated) };
+}
+
+export async function getOrderByRazorpayOrderId(
+  razorpayOrderId: string
+): Promise<OnlineOrder | null> {
+  assertDatabaseReadyForProduction();
+  if (!isDatabaseConfigured()) {
+    const orders = await readOrdersFile();
+    return orders.find((o) => o.razorpayOrderId === razorpayOrderId) ?? null;
+  }
+
+  const row = await prisma.onlineOrder.findUnique({
+    where: { razorpayOrderId },
+    include: { items: true },
+  });
+  return row ? mapDbOrder(row) : null;
+}
+
+export async function attachRazorpayOrderId(
+  orderId: string,
+  razorpayOrderId: string
+): Promise<OnlineOrder | null> {
+  assertDatabaseReadyForProduction();
+  if (!isDatabaseConfigured()) {
+    const orders = await readOrdersFile();
+    const idx = orders.findIndex((o) => o.id === orderId);
+    if (idx === -1) return null;
+    const updated: OnlineOrder = {
+      ...orders[idx],
+      razorpayOrderId,
+      paymentStatus:
+        orders[idx].paymentStatus === "FAILED"
+          ? "PENDING_VERIFICATION"
+          : orders[idx].paymentStatus,
+      paymentFailureReason: undefined,
+      updatedAt: new Date().toISOString(),
+    };
+    orders[idx] = updated;
+    await writeOrdersFile(orders);
+    return updated;
+  }
+
+  const current = await prisma.onlineOrder.findUnique({ where: { id: orderId } });
+  if (!current) return null;
+
+  const updated = await prisma.onlineOrder.update({
+    where: { id: orderId },
+    data: {
+      razorpayOrderId,
+      paymentStatus:
+        current.paymentStatus === "FAILED"
+          ? "PENDING_VERIFICATION"
+          : current.paymentStatus,
+      paymentFailureReason: null,
+    },
+    include: { items: true },
+  });
+  return mapDbOrder(updated);
+}
+
+export async function markRazorpayPaymentPaid(params: {
+  orderId: string;
+  razorpayOrderId: string;
+  razorpayPaymentId: string;
+}): Promise<{ order?: OnlineOrder; error?: string; statusCode?: number }> {
+  assertDatabaseReadyForProduction();
+
+  if (!isDatabaseConfigured()) {
+    const orders = await readOrdersFile();
+    const idx = orders.findIndex((o) => o.id === params.orderId);
+    if (idx === -1) return { error: "Order not found", statusCode: 404 };
+    const current = orders[idx];
+    if (current.status === "CANCELLED") {
+      return { error: "Cannot mark a cancelled order as paid", statusCode: 409 };
+    }
+    if (
+      current.razorpayOrderId &&
+      current.razorpayOrderId !== params.razorpayOrderId
+    ) {
+      return { error: "Razorpay order mismatch", statusCode: 409 };
+    }
+    if (current.paymentStatus === "PAID") {
+      return { order: current };
+    }
+    const updated: OnlineOrder = {
+      ...current,
+      paymentStatus: "PAID",
+      razorpayOrderId: params.razorpayOrderId,
+      razorpayPaymentId: params.razorpayPaymentId,
+      paymentFailureReason: undefined,
+      paidAt: current.paidAt ?? new Date().toISOString(),
+      updatedAt: new Date().toISOString(),
+    };
+    orders[idx] = updated;
+    await writeOrdersFile(orders);
+    return { order: updated };
+  }
+
+  const current = await prisma.onlineOrder.findUnique({
+    where: { id: params.orderId },
+    include: { items: true },
+  });
+  if (!current) return { error: "Order not found", statusCode: 404 };
+  if (current.status === "CANCELLED") {
+    return { error: "Cannot mark a cancelled order as paid", statusCode: 409 };
+  }
+  if (
+    current.razorpayOrderId &&
+    current.razorpayOrderId !== params.razorpayOrderId
+  ) {
+    return { error: "Razorpay order mismatch", statusCode: 409 };
+  }
+  if (current.paymentStatus === "PAID") {
+    return { order: mapDbOrder(current) };
+  }
+
+  const updated = await prisma.onlineOrder.update({
+    where: { id: params.orderId },
+    data: {
+      paymentStatus: "PAID",
+      razorpayOrderId: params.razorpayOrderId,
+      razorpayPaymentId: params.razorpayPaymentId,
+      paymentFailureReason: null,
+      paidAt: new Date(),
+    },
+    include: { items: true },
+  });
+  return { order: mapDbOrder(updated) };
+}
+
+export async function markRazorpayPaymentFailed(params: {
+  orderId: string;
+  razorpayOrderId?: string;
+  reason: string;
+}): Promise<OnlineOrder | null> {
+  assertDatabaseReadyForProduction();
+  const cleanReason = params.reason.trim().slice(0, 240) || "Payment failed";
+
+  if (!isDatabaseConfigured()) {
+    const orders = await readOrdersFile();
+    const idx = orders.findIndex((o) => o.id === params.orderId);
+    if (idx === -1) return null;
+    const current = orders[idx];
+    if (current.paymentStatus === "PAID" || current.status === "CANCELLED") {
+      return current;
+    }
+    if (
+      params.razorpayOrderId &&
+      current.razorpayOrderId &&
+      current.razorpayOrderId !== params.razorpayOrderId
+    ) {
+      return current;
+    }
+    const updated: OnlineOrder = {
+      ...current,
+      paymentStatus: "FAILED",
+      paymentFailureReason: cleanReason,
+      updatedAt: new Date().toISOString(),
+    };
+    orders[idx] = updated;
+    await writeOrdersFile(orders);
+    return updated;
+  }
+
+  const current = await prisma.onlineOrder.findUnique({
+    where: { id: params.orderId },
+    include: { items: true },
+  });
+  if (!current) return null;
+  if (current.paymentStatus === "PAID" || current.status === "CANCELLED") {
+    return mapDbOrder(current);
+  }
+  if (
+    params.razorpayOrderId &&
+    current.razorpayOrderId &&
+    current.razorpayOrderId !== params.razorpayOrderId
+  ) {
+    return mapDbOrder(current);
+  }
+
+  const updated = await prisma.onlineOrder.update({
+    where: { id: params.orderId },
+    data: {
+      paymentStatus: "FAILED",
+      paymentFailureReason: cleanReason,
+    },
+    include: { items: true },
+  });
+  return mapDbOrder(updated);
 }

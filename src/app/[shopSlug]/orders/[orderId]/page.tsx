@@ -1,6 +1,7 @@
 import { notFound } from "next/navigation";
 import { OrderTrackingClient } from "@/components/OrderTrackingClient";
 import { canAccessOrder } from "@/lib/auth";
+import { isRazorpayConfigured } from "@/lib/razorpay";
 import { getOrderById, getTenantBySlug } from "@/lib/store-repository";
 
 export const dynamic = "force-dynamic";
@@ -35,6 +36,7 @@ export default async function OrderTrackingPage({
       tenant={tenant}
       initialOrder={order}
       accessToken={token ?? undefined}
+      razorpayEnabled={isRazorpayConfigured()}
     />
   );
 }

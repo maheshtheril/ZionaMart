@@ -36,6 +36,7 @@ enum PaymentState {
   PENDING_VERIFICATION
   PAY_ON_DELIVERY
   KHATA_CREDIT
+  FAILED
 }
 
 model StoreTenant {
@@ -150,8 +151,12 @@ model OnlineOrder {
   totalSavings      Float
   deliveryFee       Float
   grandTotal        Float
-  notes             String?
-  upiLink           String?
+  notes                String?
+  upiLink              String?
+  razorpayOrderId      String?       @unique
+  razorpayPaymentId    String?
+  paymentFailureReason String?
+  paidAt               DateTime?
 
   createdAt         DateTime      @default(now())
   updatedAt         DateTime      @updatedAt
