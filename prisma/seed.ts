@@ -75,6 +75,7 @@ export async function seedZionaMart() {
           isLooseItem: Boolean(product.isLooseItem),
           searchKeywords: product.searchKeywords,
           emoji: product.emoji,
+          imageUrl: product.imageUrl ?? null,
           bgTint: product.bgTint,
         },
         create: {
@@ -94,6 +95,7 @@ export async function seedZionaMart() {
           isLooseItem: Boolean(product.isLooseItem),
           searchKeywords: product.searchKeywords,
           emoji: product.emoji,
+          imageUrl: product.imageUrl ?? null,
           bgTint: product.bgTint,
         },
       });

@@ -51,6 +51,7 @@ interface BaseProductTemplate {
   isLooseItem?: boolean;
   searchKeywords: string[];
   emoji: string;
+  imageUrl?: string;
   bgTint: string;
   variants: {
     suffix: string;
@@ -635,6 +636,48 @@ const MASTER_CATALOG: BaseProductTemplate[] = [
   },
 ];
 
+const SEED_PRODUCT_IMAGES: Record<string, string> = {
+  "sona-masoori": "/products/sona-masoori.jpg",
+  "toor-dal": "/products/toor-dal.jpg",
+  "sharbati-atta": "/products/sharbati-atta.jpg",
+  "nandini-milk": "/products/nandini-milk.jpg",
+  "amul-butter":
+    "https://images.openfoodfacts.org/images/products/890/126/201/0016/front_en.53.400.jpg",
+  "sourdough-bread":
+    "https://images.openfoodfacts.org/images/products/890/404/355/1548/front_en.15.200.jpg",
+  "desi-tomato": "/products/desi-tomato.jpg",
+  "red-onion": "/products/red-onion.jpg",
+  "royal-gala-apple": "/products/royal-gala-apple.jpg",
+  "avocado-hass": "/products/avocado-hass.jpg",
+  "fresh-potato": "/products/fresh-potato.jpg",
+  "robusta-banana": "/products/robusta-banana.jpg",
+  "fresh-coriander": "/products/fresh-coriander.jpg",
+  "green-chilli": "/products/green-chilli.jpg",
+  "fresh-palak": "/products/fresh-palak.jpg",
+  "fresh-carrot": "/products/fresh-carrot.jpg",
+  "fresh-cucumber": "/products/fresh-cucumber.jpg",
+  "green-capsicum": "/products/green-capsicum.jpg",
+  "fresh-lemon": "/products/fresh-lemon.jpg",
+  "fresh-ginger": "/products/fresh-ginger.jpg",
+  "fresh-garlic": "/products/fresh-garlic.jpg",
+  "fresh-bhindi": "/products/fresh-bhindi.jpg",
+  "fresh-cauliflower": "/products/fresh-cauliflower.jpg",
+  "fresh-pomegranate": "/products/fresh-pomegranate.jpg",
+  "fresh-watermelon": "/products/fresh-watermelon.jpg",
+  "fresh-grapes": "/products/fresh-grapes.jpg",
+  "cold-pressed-groundnut": "/products/cold-pressed-groundnut.jpg",
+  "a2-cow-ghee": "/products/a2-cow-ghee.jpg",
+  "filter-coffee": "/products/filter-coffee.jpg",
+  "assam-ctc-tea":
+    "https://images.openfoodfacts.org/images/products/890/103/088/2548/front_en.14.400.jpg",
+  "california-almonds": "/products/california-almonds.jpg",
+  "dark-chocolate-makhana":
+    "https://images.openfoodfacts.org/images/products/890/336/301/2043/front_en.3.400.jpg",
+  "surf-excel-matic":
+    "https://images.openproductsfacts.org/images/products/890/103/069/5452/front_en.4.400.jpg",
+  "vim-dishwash-gel": "/products/vim-dishwash-gel.jpg",
+};
+
 /**
  * Generates tenant-specific catalog items so each shop owner can have their own
  * independent pricing, stock levels, and SKUs (mirroring ZionaPOS per-tenant Products).
@@ -686,6 +729,7 @@ export function getProductsForTenant(tenantSlug: string): GroceryProduct[] {
       isLooseItem: item.isLooseItem,
       searchKeywords: item.searchKeywords,
       emoji: item.emoji,
+      imageUrl: item.imageUrl ?? SEED_PRODUCT_IMAGES[item.code],
       bgTint: item.bgTint,
       variants,
     };
