@@ -1,6 +1,15 @@
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import {
+  buildCustomerOrdersCookieValue,
+  CUSTOMER_COOKIE_NAME,
+  getAuthSecret,
+  getCustomerCookieOptions,
+  getCustomerOrderIds,
+  getStaffSession,
+} from "@/lib/auth";
+import { checkRateLimit, getClientIp } from "@/lib/rate-limit";
+import {
   createOnlineOrder,
   listOrdersForTenant,
 } from "@/lib/store-repository";
@@ -8,33 +17,52 @@ import {
 export const dynamic = "force-dynamic";
 
 const CreateOrderSchema = z.object({
-  slotId: z.string().min(1),
+  slotId: z.string().trim().min(1),
   paymentMethod: z.enum(["UPI", "COD", "KHATA"]),
-  notes: z.string().max(300).optional(),
+  notes: z.string().trim().max(300).optional(),
   customer: z.object({
     label: z.enum(["Home", "Office", "Other"]),
-    recipientName: z.string().min(2, "Recipient name is required"),
-    phone: z.string().min(10, "Valid 10-digit phone number is required"),
-    flatAndBuilding: z.string().min(2, "Flat / House number is required"),
-    streetArea: z.string().min(2, "Street / Area is required"),
-    landmark: z.string().optional(),
-    pincode: z.string().regex(/^\d{6}$/, "Valid 6-digit pincode is required"),
+    recipientName: z.string().trim().min(2, "Recipient name is required").max(80),
+    phone: z
+      .string()
+      .trim()
+      .transform((v) => v.replace(/[\s\-()]/g, ""))
+      .refine((v) => /^\+?\d{10,13}$/.test(v), {
+        message: "Valid 10-digit phone number is required",
+      }),
+    flatAndBuilding: z
+      .string()
+      .trim()
+      .min(2, "Flat / House number is required")
+      .max(160),
+    streetArea: z.string().trim().min(2, "Street / Area is required").max(160),
+    landmark: z.string().trim().max(120).optional(),
+    pincode: z.string().trim().regex(/^\d{6}$/, "Valid 6-digit pincode is required"),
   }),
   items: z
     .array(
       z.object({
-        productId: z.string().min(1),
-        variantId: z.string().min(1),
-        quantity: z.number().int().positive(),
+        productId: z.string().trim().min(1),
+        variantId: z.string().trim().min(1),
+        quantity: z.number().int().min(1).max(99),
       })
     )
-    .min(1, "Cart cannot be empty"),
+    .min(1, "Cart cannot be empty")
+    .max(100, "Too many line items in one order"),
 });
 
 export async function GET(
   _req: NextRequest,
   context: { params: { slug: string } }
 ) {
+  const staff = getStaffSession(context.params.slug);
+  if (!staff) {
+    return NextResponse.json(
+      { success: false, error: "Staff authentication required" },
+      { status: 401 }
+    );
+  }
+
   const orders = await listOrdersForTenant(context.params.slug);
   return NextResponse.json({ success: true, orders });
 }
@@ -43,6 +71,32 @@ export async function POST(
   req: NextRequest,
   context: { params: { slug: string } }
 ) {
+  const ip = getClientIp(req);
+  const limit = checkRateLimit(`create-order:${ip}`, 15, 5 * 60 * 1000);
+  if (!limit.allowed) {
+    return NextResponse.json(
+      {
+        success: false,
+        error: `Too many order attempts. Please retry in ${limit.retryAfterSec}s.`,
+      },
+      {
+        status: 429,
+        headers: { "Retry-After": String(limit.retryAfterSec) },
+      }
+    );
+  }
+
+  const secret = getAuthSecret();
+  if (!secret) {
+    return NextResponse.json(
+      {
+        success: false,
+        error: "Server authentication secret (AUTH_SECRET) is not configured",
+      },
+      { status: 503 }
+    );
+  }
+
   try {
     const body = await req.json();
     const parsed = CreateOrderSchema.safeParse(body);
@@ -63,14 +117,23 @@ export async function POST(
     if (result.error || !result.order) {
       return NextResponse.json(
         { success: false, error: result.error || "Unable to place order" },
-        { status: 400 }
+        { status: result.statusCode ?? 400 }
       );
     }
 
-    return NextResponse.json(
+    const existingIds = getCustomerOrderIds();
+    const cookieVal = buildCustomerOrdersCookieValue(
+      existingIds,
+      result.order.id,
+      secret
+    );
+
+    const res = NextResponse.json(
       { success: true, order: result.order },
       { status: 201 }
     );
+    res.cookies.set(CUSTOMER_COOKIE_NAME, cookieVal, getCustomerCookieOptions());
+    return res;
   } catch {
     return NextResponse.json(
       { success: false, error: "Invalid request payload" },

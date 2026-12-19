@@ -118,20 +118,15 @@ export function StorefrontClient({
         try {
           const { latitude, longitude } = pos.coords;
           const res = await fetch(
-            `https://nominatim.openstreetmap.org/reverse?format=json&lat=${latitude}&lon=${longitude}`
+            `/api/geocode/reverse?lat=${encodeURIComponent(
+              latitude
+            )}&lon=${encodeURIComponent(longitude)}`
           );
           if (res.ok) {
             const data = await res.json();
-            const addr = data?.address ?? {};
-            const area =
-              addr.suburb ||
-              addr.neighbourhood ||
-              addr.road ||
-              addr.city ||
-              addr.town ||
-              tenant.areaLabel;
-            const pin = (addr.postcode || "").replace(/\D/g, "").slice(0, 6);
-            applyDeliveryLocation(area, pin || pincodeInput);
+            const area = data.area || tenant.areaLabel;
+            const pin = data.pincode || pincodeInput;
+            applyDeliveryLocation(area, pin);
             setShowPincodeBox(false);
           }
         } finally {
@@ -162,7 +157,6 @@ export function StorefrontClient({
         if (cacheRef.current.has(key)) continue;
         try {
           const params = new URLSearchParams({
-            tenantId: tenant.id,
             category: cat,
             page: "1",
             pageSize: "40",
@@ -218,7 +212,6 @@ export function StorefrontClient({
       setLoading(true);
       try {
         const params = new URLSearchParams({
-          tenantId: tenant.id,
           category: selectedCategory,
           page: "1",
           pageSize: "40",
@@ -270,7 +263,6 @@ export function StorefrontClient({
     try {
       const nextPage = page + 1;
       const params = new URLSearchParams({
-        tenantId: tenant.id,
         category: selectedCategory,
         page: String(nextPage),
         pageSize: "40",
@@ -344,14 +336,6 @@ export function StorefrontClient({
 
             {/* Desktop Nav Actions */}
             <div className="flex items-center gap-2.5">
-              <Link
-                href={`/${tenant.slug}/store-orders`}
-                className="hidden items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-bold text-slate-600 hover:bg-slate-50 sm:inline-flex"
-              >
-                <Store className="h-4 w-4 text-slate-500" />
-                Order Desk
-              </Link>
-
               <Link
                 href={`/${tenant.slug}/orders`}
                 className="hidden items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-bold text-slate-700 hover:bg-slate-50 sm:inline-flex"
@@ -720,13 +704,6 @@ export function StorefrontClient({
         >
           <ClipboardList className="h-4 w-4" />
           <span>Orders</span>
-        </Link>
-        <Link
-          href={`/${tenant.slug}/store-orders`}
-          className="flex flex-col items-center gap-0.5"
-        >
-          <Truck className="h-4 w-4" />
-          <span>Shop Desk</span>
         </Link>
         <button
           type="button"

@@ -23,3 +23,11 @@ export function isDatabaseConfigured(): boolean {
   const url = process.env.DATABASE_URL?.trim();
   return Boolean(url && !url.includes("username:password@ep-cool-sample"));
 }
+
+export function assertDatabaseReadyForProduction(): void {
+  if (process.env.NODE_ENV === "production" && !isDatabaseConfigured()) {
+    throw new Error(
+      "DATABASE_URL is not configured. Refusing to use ephemeral local storage in production."
+    );
+  }
+}

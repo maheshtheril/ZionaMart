@@ -1,5 +1,6 @@
 import { notFound } from "next/navigation";
 import { StoreOrdersDeskClient } from "@/components/StoreOrdersDeskClient";
+import { getStaffSession } from "@/lib/auth";
 import { getTenantBySlug, listOrdersForTenant } from "@/lib/store-repository";
 
 export const dynamic = "force-dynamic";
@@ -14,6 +15,14 @@ export default async function StoreOrdersPage({
     notFound();
   }
 
-  const orders = await listOrdersForTenant(tenant.slug);
-  return <StoreOrdersDeskClient tenant={tenant} initialOrders={orders} />;
+  const isAuthenticated = Boolean(getStaffSession(tenant.slug));
+  const orders = isAuthenticated ? await listOrdersForTenant(tenant.slug) : [];
+
+  return (
+    <StoreOrdersDeskClient
+      tenant={tenant}
+      initialOrders={orders}
+      initialAuthenticated={isAuthenticated}
+    />
+  );
 }

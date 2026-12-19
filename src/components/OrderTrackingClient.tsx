@@ -21,6 +21,7 @@ import { useCart } from "./CartContext";
 interface OrderTrackingClientProps {
   tenant: StoreTenant;
   initialOrder: OnlineOrder;
+  accessToken?: string;
 }
 
 const STEPS: { key: OrderStatus; label: string; sub: string }[] = [
@@ -37,22 +38,32 @@ const STEPS: { key: OrderStatus; label: string; sub: string }[] = [
 export function OrderTrackingClient({
   tenant,
   initialOrder,
+  accessToken,
 }: OrderTrackingClientProps) {
   const [order, setOrder] = useState<OnlineOrder>(initialOrder);
   const [refreshing, setRefreshing] = useState(false);
+  const [refreshError, setRefreshError] = useState<string | null>(null);
   const router = useRouter();
   const { replaceCart, setCartOpen } = useCart();
 
   const fetchLatest = async () => {
     setRefreshing(true);
+    setRefreshError(null);
     try {
-      const res = await fetch(`/api/orders/${order.id}`, { cache: "no-store" });
-      if (res.ok) {
-        const data = await res.json();
-        if (data.success && data.order) {
-          setOrder(data.order);
-        }
+      const qs = accessToken ? `?token=${encodeURIComponent(accessToken)}` : "";
+      const res = await fetch(`/api/orders/${order.id}${qs}`, {
+        cache: "no-store",
+      });
+      if (!res.ok) {
+        setRefreshError("Could not refresh order status right now.");
+        return;
       }
+      const data = await res.json();
+      if (data.success && data.order) {
+        setOrder(data.order);
+      }
+    } catch {
+      setRefreshError("Network error while refreshing order status.");
     } finally {
       setRefreshing(false);
     }
@@ -106,18 +117,21 @@ export function OrderTrackingClient({
             <ArrowLeft className="h-4 w-4" />
             Continue Shopping
           </Link>
-          <div className="flex items-center gap-2">
-            <Link
-              href={`/${tenant.slug}/store-orders`}
-              className="rounded-lg bg-amber-50 px-2.5 py-1 text-[11px] font-bold text-amber-800 hover:bg-amber-100"
-            >
-              Demo: Update Status on Shop Desk →
-            </Link>
-          </div>
+          <Link
+            href={`/${tenant.slug}/orders`}
+            className="text-xs font-bold text-slate-600 hover:text-slate-900"
+          >
+            View All My Orders
+          </Link>
         </div>
       </header>
 
       <main className="mx-auto max-w-4xl px-4 pt-6">
+        {refreshError && (
+          <div className="mb-4 rounded-xl border border-amber-200 bg-amber-50 px-3.5 py-2 text-xs font-semibold text-amber-800">
+            {refreshError}
+          </div>
+        )}
         {/* Confirmation Banner */}
         <div
           className="rounded-3xl p-6 text-white shadow-lg"

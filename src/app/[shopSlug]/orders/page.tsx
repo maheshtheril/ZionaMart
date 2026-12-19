@@ -1,7 +1,11 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { ArrowLeft, ArrowRight, ClipboardList } from "lucide-react";
-import { getTenantBySlug, listOrdersForTenant } from "@/lib/store-repository";
+import { getCustomerOrderIds } from "@/lib/auth";
+import {
+  getTenantBySlug,
+  listOrdersForCustomerIds,
+} from "@/lib/store-repository";
 
 export const dynamic = "force-dynamic";
 
@@ -15,7 +19,8 @@ export default async function CustomerOrdersPage({
     notFound();
   }
 
-  const orders = await listOrdersForTenant(tenant.slug);
+  const customerOrderIds = getCustomerOrderIds();
+  const orders = await listOrdersForCustomerIds(tenant.slug, customerOrderIds);
 
   return (
     <div className="min-h-screen bg-slate-50 pb-16">

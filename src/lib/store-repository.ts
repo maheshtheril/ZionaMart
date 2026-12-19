@@ -6,7 +6,18 @@ import {
   getProductsForTenant,
   STORE_TENANTS,
 } from "./mock-stores";
-import { DEFAULT_TX_OPTIONS, isDatabaseConfigured, prisma } from "./prisma";
+import {
+  assertDatabaseReadyForProduction,
+  DEFAULT_TX_OPTIONS,
+  isDatabaseConfigured,
+  prisma,
+} from "./prisma";
+import {
+  canTransitionOrderStatus,
+  generateOrderNumber,
+  mergeOrderItems,
+  roundMoney,
+} from "./order-rules";
 import {
   DeliverySlot,
   GroceryProduct,
@@ -21,6 +32,14 @@ const ORDERS_FILE = path.join(DATA_DIR, "orders.json");
 
 let memoryOrders: OnlineOrder[] = [];
 let dbSeedPromise: Promise<void> | null = null;
+let dbSeedVerified = false;
+
+class OrderValidationError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "OrderValidationError";
+  }
+}
 
 async function readOrdersFile(): Promise<OnlineOrder[]> {
   try {
@@ -51,11 +70,15 @@ async function writeOrdersFile(orders: OnlineOrder[]): Promise<void> {
  * on first boot if no tenants exist yet.
  */
 async function ensureSeededIfEmpty(): Promise<void> {
+  if (dbSeedVerified) return;
   if (dbSeedPromise) return dbSeedPromise;
 
   dbSeedPromise = (async () => {
     const count = await prisma.storeTenant.count();
-    if (count > 0) return;
+    if (count > 0) {
+      dbSeedVerified = true;
+      return;
+    }
 
     for (const tenant of STORE_TENANTS) {
       await prisma.storeTenant.create({
@@ -121,6 +144,7 @@ async function ensureSeededIfEmpty(): Promise<void> {
         });
       }
     }
+    dbSeedVerified = true;
   })().finally(() => {
     dbSeedPromise = null;
   });
@@ -266,6 +290,7 @@ function mapDbOrder(row: {
  * falls back to local JSON + sample catalog when DATABASE_URL is absent.
  */
 export async function listTenants(): Promise<StoreTenant[]> {
+  assertDatabaseReadyForProduction();
   if (!isDatabaseConfigured()) {
     return STORE_TENANTS;
   }
@@ -279,13 +304,15 @@ export async function listTenants(): Promise<StoreTenant[]> {
 }
 
 export async function getTenantBySlug(slug: string): Promise<StoreTenant | null> {
+  assertDatabaseReadyForProduction();
   if (!isDatabaseConfigured()) {
     return STORE_TENANTS.find((t) => t.slug === slug) ?? null;
   }
 
   await ensureSeededIfEmpty();
   const row = await prisma.storeTenant.findUnique({ where: { slug } });
-  return row ? mapDbTenant(row) : null;
+  if (!row || !row.isActive) return null;
+  return mapDbTenant(row);
 }
 
 function mapDbProduct(p: {
@@ -359,6 +386,7 @@ export async function getStoreCatalog(slug: string): Promise<{
   products: GroceryProduct[];
   slots: DeliverySlot[];
 } | null> {
+  assertDatabaseReadyForProduction();
   if (!isDatabaseConfigured()) {
     const tenant = STORE_TENANTS.find((t) => t.slug === slug);
     if (!tenant) return null;
@@ -383,7 +411,7 @@ export async function getStoreCatalog(slug: string): Promise<{
     },
   });
 
-  if (!row) return null;
+  if (!row || !row.isActive) return null;
   const tenant = mapDbTenant(row);
 
   return {
@@ -405,7 +433,6 @@ export interface CatalogPageResult {
 
 export async function getStoreCatalogPage(params: {
   slug: string;
-  tenantId?: string;
   category?: string;
   q?: string;
   onlyOrganic?: boolean;
@@ -413,6 +440,7 @@ export async function getStoreCatalogPage(params: {
   page?: number;
   pageSize?: number;
 }): Promise<CatalogPageResult | null> {
+  assertDatabaseReadyForProduction();
   const page = Math.max(1, params.page ?? 1);
   const pageSize = Math.min(80, Math.max(12, params.pageSize ?? 40));
   const category = params.category?.trim();
@@ -453,23 +481,19 @@ export async function getStoreCatalogPage(params: {
     };
   }
 
-  let tenant: StoreTenant | null = null;
-  let resolvedTenantId = params.tenantId;
-
-  if (!resolvedTenantId) {
-    let tenantRow = await prisma.storeTenant.findUnique({
+  let tenantRow = await prisma.storeTenant.findUnique({
+    where: { slug: params.slug },
+  });
+  if (!tenantRow) {
+    await ensureSeededIfEmpty();
+    tenantRow = await prisma.storeTenant.findUnique({
       where: { slug: params.slug },
     });
-    if (!tenantRow) {
-      await ensureSeededIfEmpty();
-      tenantRow = await prisma.storeTenant.findUnique({
-        where: { slug: params.slug },
-      });
-    }
-    if (!tenantRow) return null;
-    tenant = mapDbTenant(tenantRow);
-    resolvedTenantId = tenant.id;
   }
+  if (!tenantRow || !tenantRow.isActive) return null;
+
+  const tenant = mapDbTenant(tenantRow);
+  const resolvedTenantId = tenant.id;
 
   const where: Prisma.GroceryProductWhereInput = {
     tenantId: resolvedTenantId,
@@ -517,15 +541,10 @@ export async function getStoreCatalogPage(params: {
     }),
   ]);
 
-  const fallbackTenant =
-    tenant ??
-    STORE_TENANTS.find((t) => t.id === resolvedTenantId) ??
-    STORE_TENANTS[0];
-
   const products = rows.map(mapDbProduct);
   return {
-    tenant: fallbackTenant,
-    slots: getDeliverySlotsForTenant(fallbackTenant),
+    tenant,
+    slots: getDeliverySlotsForTenant(tenant),
     products,
     totalCount,
     page,
@@ -535,6 +554,7 @@ export async function getStoreCatalogPage(params: {
 }
 
 export async function listOrdersForTenant(slug: string): Promise<OnlineOrder[]> {
+  assertDatabaseReadyForProduction();
   if (!isDatabaseConfigured()) {
     const orders = await readOrdersFile();
     return orders
@@ -553,7 +573,37 @@ export async function listOrdersForTenant(slug: string): Promise<OnlineOrder[]> 
   return rows.map(mapDbOrder);
 }
 
+export async function listOrdersForCustomerIds(
+  slug: string,
+  orderIds: string[]
+): Promise<OnlineOrder[]> {
+  assertDatabaseReadyForProduction();
+  if (orderIds.length === 0) return [];
+
+  const allowed = new Set(orderIds);
+  if (!isDatabaseConfigured()) {
+    const orders = await readOrdersFile();
+    return orders
+      .filter((o) => o.tenantSlug === slug && allowed.has(o.id))
+      .sort(
+        (a, b) =>
+          new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()
+      );
+  }
+
+  const rows = await prisma.onlineOrder.findMany({
+    where: {
+      tenantSlug: slug,
+      id: { in: orderIds },
+    },
+    include: { items: true },
+    orderBy: { createdAt: "desc" },
+  });
+  return rows.map(mapDbOrder);
+}
+
 export async function getOrderById(orderId: string): Promise<OnlineOrder | null> {
+  assertDatabaseReadyForProduction();
   if (!isDatabaseConfigured()) {
     const orders = await readOrdersFile();
     return (
@@ -577,90 +627,31 @@ export async function createOnlineOrder(input: {
   customer: OnlineOrder["customer"];
   items: { productId: string; variantId: string; quantity: number }[];
   notes?: string;
-}): Promise<{ order?: OnlineOrder; error?: string }> {
-  let tenant: StoreTenant | null = null;
-  let products: GroceryProduct[] = [];
-  let slots: DeliverySlot[] = [];
+}): Promise<{ order?: OnlineOrder; error?: string; statusCode?: number }> {
+  assertDatabaseReadyForProduction();
 
-  if (!isDatabaseConfigured()) {
-    const catalog = await getStoreCatalog(input.tenantSlug);
-    if (!catalog) return { error: "Store not found" };
-    tenant = catalog.tenant;
-    products = catalog.products;
-    slots = catalog.slots;
-  } else {
-    tenant = await getTenantBySlug(input.tenantSlug);
-    if (!tenant) return { error: "Store not found" };
-    slots = getDeliverySlotsForTenant(tenant);
-    const productIds = Array.from(new Set(input.items.map((i) => i.productId)));
-    const rows = await prisma.groceryProduct.findMany({
-      where: { tenantId: tenant.id, id: { in: productIds }, isActive: true },
-      include: { variants: { orderBy: { sortOrder: "asc" } } },
-    });
-    products = rows.map(mapDbProduct);
+  const mergedItems = mergeOrderItems(input.items);
+  if (mergedItems.length === 0) {
+    return { error: "Your cart is empty", statusCode: 400 };
   }
 
-  const selectedSlot = slots.find((s) => s.id === input.slotId) ?? slots[0];
+  const tenant = await getTenantBySlug(input.tenantSlug);
+  if (!tenant) {
+    return { error: "Store not found", statusCode: 404 };
+  }
+
+  const slots = getDeliverySlotsForTenant(tenant);
+  const selectedSlot = slots.find((s) => s.id === input.slotId);
+  if (!selectedSlot) {
+    return { error: "Selected delivery slot is invalid or unavailable", statusCode: 400 };
+  }
 
   if (input.paymentMethod === "KHATA" && !tenant.supportsKhata) {
-    return { error: "Monthly Khata credit is not enabled for this store" };
-  }
-
-  const resolvedItems: OnlineOrder["items"] = [];
-  let mrpTotal = 0;
-  let itemsTotal = 0;
-
-  for (const reqItem of input.items) {
-    if (reqItem.quantity <= 0) continue;
-    const product = products.find((p) => p.id === reqItem.productId);
-    const variant = product?.variants.find((v) => v.id === reqItem.variantId);
-    if (!product || !variant) {
-      return { error: `Item ${reqItem.productId} is no longer available` };
-    }
-
-    if (variant.stockCount < reqItem.quantity) {
-      return {
-        error: `Only ${variant.stockCount} packs left for ${product.name} (${variant.label})`,
-      };
-    }
-
-    const lineTotal = variant.sellingPrice * reqItem.quantity;
-    mrpTotal += variant.mrp * reqItem.quantity;
-    itemsTotal += lineTotal;
-
-    resolvedItems.push({
-      productId: product.id,
-      variantId: variant.id,
-      name: product.name,
-      brand: product.brand,
-      variantLabel: variant.label,
-      quantity: reqItem.quantity,
-      mrp: variant.mrp,
-      unitPrice: variant.sellingPrice,
-      lineTotal,
-      emoji: product.emoji,
-    });
-  }
-
-  if (resolvedItems.length === 0) {
-    return { error: "Your cart is empty" };
-  }
-
-  if (itemsTotal < tenant.minOrderAmount) {
     return {
-      error: `Minimum order value for ${tenant.businessName} is ₹${tenant.minOrderAmount}`,
+      error: "Monthly Khata credit is not enabled for this store",
+      statusCode: 400,
     };
   }
-
-  const deliveryFee =
-    selectedSlot.feeOverride !== undefined
-      ? selectedSlot.feeOverride
-      : itemsTotal >= tenant.freeDeliveryAbove
-      ? 0
-      : tenant.deliveryFee;
-
-  const grandTotal = itemsTotal + deliveryFee;
-  const totalSavings = Math.max(0, mrpTotal - itemsTotal);
 
   const paymentStatus: OnlineOrder["paymentStatus"] =
     input.paymentMethod === "UPI"
@@ -670,9 +661,64 @@ export async function createOnlineOrder(input: {
       : "PAY_ON_DELIVERY";
 
   if (!isDatabaseConfigured()) {
+    const products = getProductsForTenant(tenant.slug);
+    const resolvedItems: OnlineOrder["items"] = [];
+    let mrpTotal = 0;
+    let itemsTotal = 0;
+
+    for (const reqItem of mergedItems) {
+      const product = products.find((p) => p.id === reqItem.productId);
+      const variant = product?.variants.find((v) => v.id === reqItem.variantId);
+      if (!product || !variant) {
+        return {
+          error: `Item ${reqItem.productId} is no longer available`,
+          statusCode: 400,
+        };
+      }
+      if (variant.stockCount < reqItem.quantity) {
+        return {
+          error: `Only ${variant.stockCount} packs left for ${product.name} (${variant.label})`,
+          statusCode: 409,
+        };
+      }
+
+      const lineTotal = roundMoney(variant.sellingPrice * reqItem.quantity);
+      mrpTotal = roundMoney(mrpTotal + variant.mrp * reqItem.quantity);
+      itemsTotal = roundMoney(itemsTotal + lineTotal);
+
+      resolvedItems.push({
+        productId: product.id,
+        variantId: variant.id,
+        name: product.name,
+        brand: product.brand,
+        variantLabel: variant.label,
+        quantity: reqItem.quantity,
+        mrp: variant.mrp,
+        unitPrice: variant.sellingPrice,
+        lineTotal,
+        emoji: product.emoji,
+      });
+    }
+
+    if (itemsTotal < tenant.minOrderAmount) {
+      return {
+        error: `Minimum order value for ${tenant.businessName} is ₹${tenant.minOrderAmount}`,
+        statusCode: 400,
+      };
+    }
+
+    const deliveryFee =
+      selectedSlot.feeOverride !== undefined
+        ? selectedSlot.feeOverride
+        : itemsTotal >= tenant.freeDeliveryAbove
+        ? 0
+        : tenant.deliveryFee;
+
+    const grandTotal = roundMoney(itemsTotal + deliveryFee);
+    const totalSavings = roundMoney(Math.max(0, mrpTotal - itemsTotal));
+
     const existing = await readOrdersFile();
-    const orderSeq = existing.length + 1001;
-    const orderNumber = `ZM-${tenant.slug.slice(0, 3).toUpperCase()}-${orderSeq}`;
+    const orderNumber = generateOrderNumber(tenant.slug);
     const id = `ord_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
     const now = new Date().toISOString();
 
@@ -714,90 +760,167 @@ export async function createOnlineOrder(input: {
     return { order };
   }
 
-  const created = await prisma.$transaction(async (tx) => {
-    const count = await tx.onlineOrder.count({ where: { tenantId: tenant.id } });
-    const orderNumber = `ZM-${tenant.slug.slice(0, 3).toUpperCase()}-${count + 1001}`;
-
-    const upiLink =
-      input.paymentMethod === "UPI"
-        ? buildUpiPaymentLink({
-            upiId: tenant.upiId,
-            payeeName: tenant.businessName,
-            amount: grandTotal,
-            transactionNote: `Order ${orderNumber}`,
-            transactionRef: orderNumber,
-          })
-        : null;
-
-    for (const item of resolvedItems) {
-      await tx.packVariant.update({
-        where: { id: item.variantId },
-        data: { stockCount: { decrement: item.quantity } },
+  try {
+    const created = await prisma.$transaction(async (tx) => {
+      const productIds = Array.from(new Set(mergedItems.map((i) => i.productId)));
+      const rows = await tx.groceryProduct.findMany({
+        where: { tenantId: tenant.id, id: { in: productIds }, isActive: true },
+        include: { variants: { orderBy: { sortOrder: "asc" } } },
       });
-    }
+      const products = rows.map(mapDbProduct);
 
-    return tx.onlineOrder.create({
-      data: {
-        orderNumber,
-        tenantId: tenant.id,
-        tenantSlug: tenant.slug,
-        tenantName: tenant.businessName,
-        status: "PLACED",
-        deliveryMode: selectedSlot.mode,
-        deliverySlotLabel: `${selectedSlot.dayLabel} • ${selectedSlot.title}`,
-        paymentMethod: input.paymentMethod,
-        paymentStatus,
-        recipientName: input.customer.recipientName,
-        phone: input.customer.phone,
-        addressLabel: input.customer.label,
-        flatAndBuilding: input.customer.flatAndBuilding,
-        streetArea: input.customer.streetArea,
-        landmark: input.customer.landmark ?? null,
-        pincode: input.customer.pincode,
-        mrpTotal,
-        itemsTotal,
-        totalSavings,
-        deliveryFee,
-        grandTotal,
-        notes: input.notes ?? null,
-        upiLink,
-        items: {
-          create: resolvedItems.map((item) => ({
-            productId: item.productId,
-            variantId: item.variantId,
-            name: item.name,
-            brand: item.brand,
-            variantLabel: item.variantLabel,
-            quantity: item.quantity,
-            mrp: item.mrp,
-            unitPrice: item.unitPrice,
-            lineTotal: item.lineTotal,
-            emoji: item.emoji,
-          })),
+      const resolvedItems: OnlineOrder["items"] = [];
+      let mrpTotal = 0;
+      let itemsTotal = 0;
+
+      for (const reqItem of mergedItems) {
+        const product = products.find((p) => p.id === reqItem.productId);
+        const variant = product?.variants.find((v) => v.id === reqItem.variantId);
+        if (!product || !variant) {
+          throw new OrderValidationError(
+            `Item ${reqItem.productId} is no longer available`
+          );
+        }
+
+        // Atomic conditional stock decrement prevents negative inventory under concurrency
+        const stockUpdate = await tx.packVariant.updateMany({
+          where: {
+            id: variant.id,
+            productId: product.id,
+            stockCount: { gte: reqItem.quantity },
+          },
+          data: { stockCount: { decrement: reqItem.quantity } },
+        });
+
+        if (stockUpdate.count !== 1) {
+          throw new OrderValidationError(
+            `Only ${Math.max(0, variant.stockCount)} packs left for ${product.name} (${variant.label})`
+          );
+        }
+
+        const lineTotal = roundMoney(variant.sellingPrice * reqItem.quantity);
+        mrpTotal = roundMoney(mrpTotal + variant.mrp * reqItem.quantity);
+        itemsTotal = roundMoney(itemsTotal + lineTotal);
+
+        resolvedItems.push({
+          productId: product.id,
+          variantId: variant.id,
+          name: product.name,
+          brand: product.brand,
+          variantLabel: variant.label,
+          quantity: reqItem.quantity,
+          mrp: variant.mrp,
+          unitPrice: variant.sellingPrice,
+          lineTotal,
+          emoji: product.emoji,
+        });
+      }
+
+      if (itemsTotal < tenant.minOrderAmount) {
+        throw new OrderValidationError(
+          `Minimum order value for ${tenant.businessName} is ₹${tenant.minOrderAmount}`
+        );
+      }
+
+      const deliveryFee =
+        selectedSlot.feeOverride !== undefined
+          ? selectedSlot.feeOverride
+          : itemsTotal >= tenant.freeDeliveryAbove
+          ? 0
+          : tenant.deliveryFee;
+
+      const grandTotal = roundMoney(itemsTotal + deliveryFee);
+      const totalSavings = roundMoney(Math.max(0, mrpTotal - itemsTotal));
+
+      const orderNumber = generateOrderNumber(tenant.slug);
+      const upiLink =
+        input.paymentMethod === "UPI"
+          ? buildUpiPaymentLink({
+              upiId: tenant.upiId,
+              payeeName: tenant.businessName,
+              amount: grandTotal,
+              transactionNote: `Order ${orderNumber}`,
+              transactionRef: orderNumber,
+            })
+          : null;
+
+      return tx.onlineOrder.create({
+        data: {
+          orderNumber,
+          tenantId: tenant.id,
+          tenantSlug: tenant.slug,
+          tenantName: tenant.businessName,
+          status: "PLACED",
+          deliveryMode: selectedSlot.mode,
+          deliverySlotLabel: `${selectedSlot.dayLabel} • ${selectedSlot.title}`,
+          paymentMethod: input.paymentMethod,
+          paymentStatus,
+          recipientName: input.customer.recipientName,
+          phone: input.customer.phone,
+          addressLabel: input.customer.label,
+          flatAndBuilding: input.customer.flatAndBuilding,
+          streetArea: input.customer.streetArea,
+          landmark: input.customer.landmark ?? null,
+          pincode: input.customer.pincode,
+          mrpTotal,
+          itemsTotal,
+          totalSavings,
+          deliveryFee,
+          grandTotal,
+          notes: input.notes ?? null,
+          upiLink,
+          items: {
+            create: resolvedItems.map((item) => ({
+              productId: item.productId,
+              variantId: item.variantId,
+              name: item.name,
+              brand: item.brand,
+              variantLabel: item.variantLabel,
+              quantity: item.quantity,
+              mrp: item.mrp,
+              unitPrice: item.unitPrice,
+              lineTotal: item.lineTotal,
+              emoji: item.emoji,
+            })),
+          },
         },
-      },
-      include: { items: true },
-    });
-  }, DEFAULT_TX_OPTIONS);
+        include: { items: true },
+      });
+    }, DEFAULT_TX_OPTIONS);
 
-  return { order: mapDbOrder(created) };
+    return { order: mapDbOrder(created) };
+  } catch (err) {
+    if (err instanceof OrderValidationError) {
+      return { error: err.message, statusCode: 409 };
+    }
+    throw err;
+  }
 }
 
 export async function updateOrderStatus(
   orderId: string,
-  status: OrderStatus
-): Promise<OnlineOrder | null> {
+  nextStatus: OrderStatus
+): Promise<{ order?: OnlineOrder; error?: string; statusCode?: number }> {
+  assertDatabaseReadyForProduction();
+
   if (!isDatabaseConfigured()) {
     const orders = await readOrdersFile();
     const idx = orders.findIndex((o) => o.id === orderId);
-    if (idx === -1) return null;
+    if (idx === -1) return { error: "Order not found", statusCode: 404 };
 
     const current = orders[idx];
+    if (!canTransitionOrderStatus(current.status, nextStatus)) {
+      return {
+        error: `Cannot change order from ${current.status} to ${nextStatus}`,
+        statusCode: 409,
+      };
+    }
+
     const updated: OnlineOrder = {
       ...current,
-      status,
+      status: nextStatus,
       paymentStatus:
-        status === "DELIVERED" && current.paymentMethod !== "KHATA"
+        nextStatus === "DELIVERED" && current.paymentMethod !== "KHATA"
           ? "PAID"
           : current.paymentStatus,
       updatedAt: new Date().toISOString(),
@@ -805,23 +928,112 @@ export async function updateOrderStatus(
 
     orders[idx] = updated;
     await writeOrdersFile(orders);
-    return updated;
+    return { order: updated };
+  }
+
+  try {
+    const updated = await prisma.$transaction(async (tx) => {
+      const current = await tx.onlineOrder.findUnique({
+        where: { id: orderId },
+        include: { items: true },
+      });
+      if (!current) {
+        throw new OrderValidationError("ORDER_NOT_FOUND");
+      }
+
+      const currentStatus = current.status as OrderStatus;
+      if (!canTransitionOrderStatus(currentStatus, nextStatus)) {
+        throw new OrderValidationError(
+          `Cannot change order from ${currentStatus} to ${nextStatus}`
+        );
+      }
+
+      if (currentStatus === nextStatus) {
+        return current;
+      }
+
+      // Guard against concurrent status updates (prevents double-restocking on cancel)
+      const guard = await tx.onlineOrder.updateMany({
+        where: { id: orderId, status: current.status },
+        data: {
+          status: nextStatus,
+          paymentStatus:
+            nextStatus === "DELIVERED" && current.paymentMethod !== "KHATA"
+              ? "PAID"
+              : current.paymentStatus,
+        },
+      });
+
+      if (guard.count !== 1) {
+        throw new OrderValidationError(
+          "Order status changed concurrently; please refresh and retry"
+        );
+      }
+
+      if (nextStatus === "CANCELLED") {
+        const sortedItems = [...current.items].sort((a, b) =>
+          a.variantId.localeCompare(b.variantId)
+        );
+        for (const item of sortedItems) {
+          await tx.packVariant.updateMany({
+            where: { id: item.variantId },
+            data: { stockCount: { increment: item.quantity } },
+          });
+        }
+      }
+
+      const refreshed = await tx.onlineOrder.findUnique({
+        where: { id: orderId },
+        include: { items: true },
+      });
+      return refreshed!;
+    }, DEFAULT_TX_OPTIONS);
+
+    return { order: mapDbOrder(updated) };
+  } catch (err) {
+    if (err instanceof OrderValidationError) {
+      if (err.message === "ORDER_NOT_FOUND") {
+        return { error: "Order not found", statusCode: 404 };
+      }
+      return { error: err.message, statusCode: 409 };
+    }
+    throw err;
+  }
+}
+
+export async function markOrderPaymentPaid(
+  orderId: string
+): Promise<{ order?: OnlineOrder; error?: string; statusCode?: number }> {
+  assertDatabaseReadyForProduction();
+
+  if (!isDatabaseConfigured()) {
+    const orders = await readOrdersFile();
+    const idx = orders.findIndex((o) => o.id === orderId);
+    if (idx === -1) return { error: "Order not found", statusCode: 404 };
+    const current = orders[idx];
+    if (current.status === "CANCELLED") {
+      return { error: "Cannot mark a cancelled order as paid", statusCode: 409 };
+    }
+    const updated: OnlineOrder = {
+      ...current,
+      paymentStatus: "PAID",
+      updatedAt: new Date().toISOString(),
+    };
+    orders[idx] = updated;
+    await writeOrdersFile(orders);
+    return { order: updated };
   }
 
   const current = await prisma.onlineOrder.findUnique({ where: { id: orderId } });
-  if (!current) return null;
+  if (!current) return { error: "Order not found", statusCode: 404 };
+  if (current.status === "CANCELLED") {
+    return { error: "Cannot mark a cancelled order as paid", statusCode: 409 };
+  }
 
   const updated = await prisma.onlineOrder.update({
     where: { id: orderId },
-    data: {
-      status,
-      paymentStatus:
-        status === "DELIVERED" && current.paymentMethod !== "KHATA"
-          ? "PAID"
-          : current.paymentStatus,
-    },
+    data: { paymentStatus: "PAID" },
     include: { items: true },
   });
-
-  return mapDbOrder(updated);
+  return { order: mapDbOrder(updated) };
 }
