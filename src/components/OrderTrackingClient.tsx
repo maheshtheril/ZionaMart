@@ -20,6 +20,7 @@ import {
   Truck,
 } from "lucide-react";
 import { openRazorpayCheckout } from "@/lib/razorpay-client";
+import { SiteFooter } from "./SiteFooter";
 import { OnlineOrder, OrderStatus, StoreTenant } from "@/lib/types";
 import { useCart } from "./CartContext";
 
@@ -481,6 +482,7 @@ export function OrderTrackingClient({
           </div>
         </div>
       </main>
+      <SiteFooter />
     </div>
   );
 }

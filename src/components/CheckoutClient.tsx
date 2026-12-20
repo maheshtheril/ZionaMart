@@ -24,6 +24,7 @@ import {
 } from "@/lib/types";
 import { openRazorpayCheckout } from "@/lib/razorpay-client";
 import { useCart } from "./CartContext";
+import { SiteFooter } from "./SiteFooter";
 
 interface CheckoutClientProps {
   tenant: StoreTenant;
@@ -565,12 +566,25 @@ export function CheckoutClient({
                   : `Place Order • ₹${grandTotal}`}
               </button>
               <p className="mt-2.5 text-center text-[11px] text-slate-400">
-                100% genuine items billed by {tenant.businessName}
+                100% genuine items billed by {tenant.businessName} (MAHESH
+                THERIL). By ordering, you agree to our{" "}
+                <Link href="/terms" className="underline hover:text-slate-600">
+                  Terms
+                </Link>{" "}
+                &amp;{" "}
+                <Link
+                  href="/refund-policy"
+                  className="underline hover:text-slate-600"
+                >
+                  Refund Policy
+                </Link>
+                .
               </p>
             </div>
           </div>
         </form>
       </main>
+      <SiteFooter />
     </div>
   );
 }

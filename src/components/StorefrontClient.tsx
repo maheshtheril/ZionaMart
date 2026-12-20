@@ -23,6 +23,7 @@ import { GroceryProduct, StoreTenant } from "@/lib/types";
 import { CartDrawer } from "./CartDrawer";
 import { useCart } from "./CartContext";
 import { ProductCard } from "./ProductCard";
+import { SiteFooter } from "./SiteFooter";
 
 interface StorefrontClientProps {
   tenant: StoreTenant;
@@ -294,7 +295,7 @@ export function StorefrontClient({
   };
 
   return (
-    <div className="min-h-screen bg-slate-50 pb-24 sm:pb-12">
+    <div className="min-h-screen bg-slate-50 pb-20 sm:pb-0">
       {/* Sticky Store Header */}
       <header className="sticky top-0 z-30 border-b border-slate-200 bg-white/95 shadow-xs backdrop-blur-md">
         <div className="mx-auto max-w-7xl px-4 py-3">
@@ -662,6 +663,8 @@ export function StorefrontClient({
           )}
         </section>
       </main>
+
+      <SiteFooter />
 
       {/* Floating Cart Bar on Mobile when items in basket */}
       {itemCount > 0 && (

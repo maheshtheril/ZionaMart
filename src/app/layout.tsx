@@ -9,14 +9,14 @@ const font = Plus_Jakarta_Sans({
 });
 
 export const metadata: Metadata = {
-  title: "Everything2U — Fresh Groceries & Daily Essentials",
+  title: "ZionaMart (Everything2U) — MAHESH THERIL | Fresh Groceries",
   description:
-    "Order fresh groceries, staples, and daily essentials online from Everything2U with fast doorstep delivery.",
+    "Order fresh groceries, staples, and daily essentials online in INR from ZionaMart (Everything2U), operated by MAHESH THERIL.",
   manifest: "/manifest.webmanifest",
   appleWebApp: {
     capable: true,
     statusBarStyle: "default",
-    title: "Everything2U",
+    title: "ZionaMart",
   },
 };
 
