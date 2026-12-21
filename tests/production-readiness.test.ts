@@ -16,6 +16,7 @@ import {
   computeProductTotalBaseStock,
   parseCatalogCsv,
 } from "../src/lib/inventory-rules";
+import { detectImageMimeFromBytes } from "../src/lib/image-validation";
 import {
   canTransitionOrderStatus,
   generateOrderNumber,
@@ -268,4 +269,16 @@ test("verifyZionaPosSyncToken fails closed when unconfigured and accepts valid B
   } else {
     delete process.env.ZIONAPOS_SYNC_SECRET;
   }
+});
+
+test("detectImageMimeFromBytes validates WebP, JPEG, and PNG magic bytes and rejects fake payloads", () => {
+  const pngHeader = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 0]);
+  const jpegHeader = new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 0, 0, 0, 0, 0, 0, 0, 0]);
+  const webpHeader = new Uint8Array([0x52, 0x49, 0x46, 0x46, 0, 0, 0, 0, 0x57, 0x45, 0x42, 0x50]);
+  const fakePayload = new Uint8Array(Buffer.from("<script>alert(1)</script>"));
+
+  assert.equal(detectImageMimeFromBytes(pngHeader), "image/png");
+  assert.equal(detectImageMimeFromBytes(jpegHeader), "image/jpeg");
+  assert.equal(detectImageMimeFromBytes(webpHeader), "image/webp");
+  assert.equal(detectImageMimeFromBytes(fakePayload), null);
 });

@@ -88,6 +88,7 @@ model StoreTenant {
   suppliers        Supplier[]
   purchases        PurchaseInvoice[]
   stockMovements   StockMovement[]
+  productImages    ProductImage[]
 
   @@map("store_tenants")
 }
@@ -300,4 +301,18 @@ model StockMovement {
   @@index([tenantId, createdAt])
   @@index([variantId, createdAt])
   @@map("stock_movements")
+}
+
+model ProductImage {
+  id        String   @id @default(cuid())
+  tenantId  String
+  mimeType  String
+  data      Bytes
+  sizeBytes Int
+  createdAt DateTime @default(now())
+
+  tenant StoreTenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+
+  @@index([tenantId])
+  @@map("product_images")
 }

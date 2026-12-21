@@ -4,19 +4,23 @@ import React, { useCallback, useEffect, useState } from "react";
 import {
   AlertTriangle,
   Archive,
+  Camera,
   CheckCircle2,
   Download,
   Edit3,
   FileSpreadsheet,
+  ImagePlus,
   Loader2,
   PackagePlus,
   Plus,
   RefreshCw,
+  ScanBarcode,
   Search,
   SlidersHorizontal,
   Trash2,
   X,
 } from "lucide-react";
+import { compressProductImageFile } from "@/lib/image-compress";
 import { GROCERY_CATEGORIES } from "@/lib/mock-stores";
 import { AdminOverviewStats, GroceryProduct } from "@/lib/types";
 
@@ -106,6 +110,10 @@ export function InventoryManagerPanel({
   const [showProductModal, setShowProductModal] = useState(false);
   const [form, setForm] = useState<ProductFormState>(EMPTY_FORM);
   const [savingProduct, setSavingProduct] = useState(false);
+  const [barcodeBusy, setBarcodeBusy] = useState(false);
+  const [barcodeHint, setBarcodeHint] = useState<string | null>(null);
+  const [imageUploading, setImageUploading] = useState(false);
+  const [imageHint, setImageHint] = useState<string | null>(null);
 
   const [adjustTarget, setAdjustTarget] = useState<{
     productName: string;
@@ -169,10 +177,14 @@ export function InventoryManagerPanel({
 
   const openCreateModal = () => {
     setForm(EMPTY_FORM);
+    setBarcodeHint(null);
+    setImageHint(null);
     setShowProductModal(true);
   };
 
   const openEditModal = (p: GroceryProduct) => {
+    setBarcodeHint(null);
+    setImageHint(null);
     setForm({
       id: p.id,
       name: p.name,
@@ -198,6 +210,103 @@ export function InventoryManagerPanel({
       })),
     });
     setShowProductModal(true);
+  };
+
+  const handleBarcodeLookup = async () => {
+    const code = form.barcode.trim();
+    if (code.length < 4) {
+      setBarcodeHint("Enter or scan a barcode (4+ digits) first.");
+      return;
+    }
+    setBarcodeBusy(true);
+    setBarcodeHint(null);
+    try {
+      const res = await fetch(
+        `/api/stores/${tenantSlug}/admin/barcode-lookup?code=${encodeURIComponent(code)}`,
+        { cache: "no-store" }
+      );
+      if (res.status === 401) {
+        onAuthExpired();
+        return;
+      }
+      const data = await res.json();
+      if (!res.ok || !data.success) {
+        setBarcodeHint(data.error || "Barcode lookup failed.");
+        return;
+      }
+      const r = data.result;
+      if (!r?.found) {
+        setBarcodeHint(
+          "Not found in barcode databases — enter details manually or snap/upload a photo."
+        );
+        return;
+      }
+      setForm((prev) => ({
+        ...prev,
+        name: prev.name.trim() ? prev.name : r.name ?? prev.name,
+        brand: prev.brand.trim() ? prev.brand : r.brand ?? prev.brand,
+        category: r.category ?? prev.category,
+        baseUnit: r.baseUnit ?? prev.baseUnit,
+        isOrganic: Boolean(r.isOrganic ?? prev.isOrganic),
+        imageUrl: r.imageUrl ?? prev.imageUrl,
+        variants:
+          !prev.id && prev.variants.length === 1 && prev.variants[0].label === "1 Pack"
+            ? [
+                {
+                  ...prev.variants[0],
+                  label: r.variantLabel ?? prev.variants[0].label,
+                  quantityMultiplier:
+                    r.quantityMultiplier ?? prev.variants[0].quantityMultiplier,
+                },
+              ]
+            : prev.variants,
+      }));
+      setBarcodeHint(
+        `Matched via ${
+          r.source === "local_catalog"
+            ? "Store Catalog"
+            : r.source === "openbeautyfacts"
+            ? "OpenBeautyFacts"
+            : "OpenFoodFacts"
+        }${r.imageUrl ? " (photo loaded)" : ""}.`
+      );
+    } catch {
+      setBarcodeHint("Network error during barcode lookup.");
+    } finally {
+      setBarcodeBusy(false);
+    }
+  };
+
+  const handlePhotoUpload = async (file?: File) => {
+    if (!file) return;
+    setImageUploading(true);
+    setImageHint(null);
+    try {
+      const compressed = await compressProductImageFile(file);
+      const fd = new FormData();
+      fd.append("file", compressed, "product.webp");
+      const res = await fetch(`/api/stores/${tenantSlug}/admin/images`, {
+        method: "POST",
+        body: fd,
+      });
+      if (res.status === 401) {
+        onAuthExpired();
+        return;
+      }
+      const data = await res.json();
+      if (!res.ok || !data.success || !data.url) {
+        setImageHint(data.error || "Photo upload failed.");
+        return;
+      }
+      setForm((prev) => ({ ...prev, imageUrl: data.url }));
+      setImageHint(
+        `Photo uploaded (${Math.max(1, Math.round(data.sizeBytes / 1024))} KB optimized).`
+      );
+    } catch (err) {
+      setImageHint(err instanceof Error ? err.message : "Unable to process image.");
+    } finally {
+      setImageUploading(false);
+    }
   };
 
   const handleSaveProduct = async (e: React.FormEvent) => {
@@ -884,27 +993,114 @@ export function InventoryManagerPanel({
                     />
                   </div>
                 </div>
-                <div>
+                <div className="sm:col-span-2">
                   <label className="block text-[11px] font-bold uppercase text-slate-500">
-                    Barcode / EAN
+                    Barcode / EAN (Auto-fill Product &amp; Image)
                   </label>
-                  <input
-                    value={form.barcode}
-                    onChange={(e) => setForm({ ...form, barcode: e.target.value })}
-                    placeholder="Optional"
-                    className="mt-1 w-full rounded-xl border border-slate-200 px-3 py-2 text-xs"
-                  />
+                  <div className="mt-1 flex gap-2">
+                    <input
+                      value={form.barcode}
+                      onChange={(e) => setForm({ ...form, barcode: e.target.value })}
+                      placeholder="Scan or type 890... barcode"
+                      className="flex-1 rounded-xl border border-slate-200 px-3 py-2 text-xs outline-none focus:border-lime-600"
+                    />
+                    <button
+                      type="button"
+                      disabled={barcodeBusy}
+                      onClick={() => void handleBarcodeLookup()}
+                      className="inline-flex shrink-0 items-center gap-1.5 rounded-xl border border-lime-300 bg-lime-50 px-3 py-2 text-xs font-extrabold text-lime-800 hover:bg-lime-100 disabled:opacity-50"
+                    >
+                      {barcodeBusy ? (
+                        <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                      ) : (
+                        <ScanBarcode className="h-3.5 w-3.5" />
+                      )}
+                      Lookup Barcode
+                    </button>
+                  </div>
+                  {barcodeHint && (
+                    <p className="mt-1 text-[11px] font-semibold text-slate-600">
+                      {barcodeHint}
+                    </p>
+                  )}
                 </div>
-                <div>
+
+                <div className="sm:col-span-2 rounded-xl border border-slate-200 bg-slate-50 p-3">
                   <label className="block text-[11px] font-bold uppercase text-slate-500">
-                    Image URL
+                    Product Photo (Upload, Camera, Barcode Auto-Fill, or URL)
                   </label>
+                  <div className="mt-2 flex flex-wrap items-center gap-3">
+                    <div className="flex h-16 w-16 shrink-0 items-center justify-center overflow-hidden rounded-xl border border-slate-200 bg-white text-2xl">
+                      {form.imageUrl ? (
+                        // eslint-disable-next-line @next/next/no-img-element
+                        <img
+                          src={form.imageUrl}
+                          alt={form.name || "Preview"}
+                          className="h-full w-full object-contain p-1"
+                        />
+                      ) : (
+                        "🛒"
+                      )}
+                    </div>
+                    <div className="flex flex-1 flex-wrap items-center gap-2">
+                      <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl bg-slate-900 px-3 py-2 text-xs font-bold text-white hover:bg-slate-800">
+                        {imageUploading ? (
+                          <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                        ) : (
+                          <ImagePlus className="h-3.5 w-3.5" />
+                        )}
+                        Upload Photo
+                        <input
+                          type="file"
+                          accept="image/*"
+                          className="hidden"
+                          disabled={imageUploading}
+                          onChange={(e) => {
+                            void handlePhotoUpload(e.target.files?.[0]);
+                            e.target.value = "";
+                          }}
+                        />
+                      </label>
+                      <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs font-bold text-slate-700 hover:bg-slate-100">
+                        <Camera className="h-3.5 w-3.5" />
+                        Take Photo
+                        <input
+                          type="file"
+                          accept="image/*"
+                          capture="environment"
+                          className="hidden"
+                          disabled={imageUploading}
+                          onChange={(e) => {
+                            void handlePhotoUpload(e.target.files?.[0]);
+                            e.target.value = "";
+                          }}
+                        />
+                      </label>
+                      {form.imageUrl && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setForm({ ...form, imageUrl: "" });
+                            setImageHint(null);
+                          }}
+                          className="rounded-xl border border-slate-200 bg-white px-2.5 py-2 text-xs font-bold text-rose-600 hover:bg-rose-50"
+                        >
+                          Clear
+                        </button>
+                      )}
+                    </div>
+                  </div>
                   <input
                     value={form.imageUrl}
                     onChange={(e) => setForm({ ...form, imageUrl: e.target.value })}
-                    placeholder="https://..."
-                    className="mt-1 w-full rounded-xl border border-slate-200 px-3 py-2 text-xs"
+                    placeholder="Auto-filled on upload or barcode lookup (or paste https://... URL)"
+                    className="mt-2 w-full rounded-xl border border-slate-200 bg-white px-3 py-1.5 text-xs outline-none focus:border-lime-600"
                   />
+                  {imageHint && (
+                    <p className="mt-1 text-[11px] font-semibold text-emerald-700">
+                      {imageHint}
+                    </p>
+                  )}
                 </div>
               </div>
 
