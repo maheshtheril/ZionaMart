@@ -23,17 +23,11 @@ export function SiteFooter() {
               </div>
             </div>
             <p className="text-xs leading-relaxed text-slate-500">
-              Online grocery &amp; daily essentials storefront powered by{" "}
-              <a
-                href={LEGAL_CONFIG.parentWebsiteUrl}
-                target="_blank"
-                rel="noreferrer"
-                className="font-semibold text-slate-700 underline underline-offset-2 hover:text-lime-700"
-              >
-                {LEGAL_CONFIG.parentWebsiteName}
-              </a>{" "}
-              ({LEGAL_CONFIG.legalBusinessName}). All product prices and
-              delivery charges are listed in{" "}
+              Online grocery &amp; daily essentials storefront operated by{" "}
+              <strong className="text-slate-700">
+                {LEGAL_CONFIG.legalBusinessName}
+              </strong>
+              . All product prices and delivery charges are listed in{" "}
               <strong className="text-slate-700">
                 {LEGAL_CONFIG.currencyLabel}
               </strong>

@@ -1,6 +1,6 @@
 import { notFound } from "next/navigation";
 import { StorefrontClient } from "@/components/StorefrontClient";
-import { getStoreCatalogPage, listTenants } from "@/lib/store-repository";
+import { getCachedStorefrontData } from "@/lib/cached-storefront";
 
 export const dynamic = "force-dynamic";
 
@@ -9,11 +9,10 @@ export default async function ShopStorefrontPage({
 }: {
   params: { shopSlug: string };
 }) {
-  const catalog = await getStoreCatalogPage({
-    slug: params.shopSlug,
-    page: 1,
-    pageSize: 40,
-  });
+  const { tenants, catalog } = await getCachedStorefrontData(
+    params.shopSlug,
+    false
+  );
   if (!catalog) {
     notFound();
   }
@@ -21,7 +20,7 @@ export default async function ShopStorefrontPage({
   return (
     <StorefrontClient
       tenant={catalog.tenant}
-      allTenants={await listTenants()}
+      allTenants={tenants}
       products={catalog.products}
       totalCount={catalog.totalCount}
       hasMore={catalog.hasMore}

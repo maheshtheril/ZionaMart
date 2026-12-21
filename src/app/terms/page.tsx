@@ -18,20 +18,11 @@ export default function TermsPage() {
       <section className="space-y-2">
         <h2 className="text-base font-bold text-slate-900">1. Overview</h2>
         <p>
-          This website ({LEGAL_CONFIG.websiteUrl}) and online ordering
+          This website ({LEGAL_CONFIG.websiteUrl}) and online grocery ordering
           storefront <strong>{LEGAL_CONFIG.brandName}</strong> is operated by{" "}
-          <strong>{LEGAL_CONFIG.legalBusinessName}</strong> (associated with{" "}
-          <a
-            href={LEGAL_CONFIG.parentWebsiteUrl}
-            target="_blank"
-            rel="noreferrer"
-            className="font-semibold text-lime-700 underline"
-          >
-            {LEGAL_CONFIG.parentWebsiteName}
-          </a>
-          ). By accessing or placing an order on this platform, you agree to be
-          bound by these Terms &amp; Conditions and all applicable laws of
-          India.
+          <strong>{LEGAL_CONFIG.legalBusinessName}</strong>. By accessing or
+          placing an order on this platform, you agree to be bound by these
+          Terms &amp; Conditions and all applicable laws of India.
         </p>
       </section>
 

@@ -32,15 +32,7 @@ export default function ContactPage() {
             {LEGAL_CONFIG.legalBusinessName}
           </p>
           <p className="mt-1 text-xs text-slate-600">
-            Storefront: {LEGAL_CONFIG.brandName} • Associated platform:{" "}
-            <a
-              href={LEGAL_CONFIG.parentWebsiteUrl}
-              target="_blank"
-              rel="noreferrer"
-              className="font-semibold text-lime-700 underline"
-            >
-              {LEGAL_CONFIG.parentWebsiteName}
-            </a>
+            Online Grocery Storefront: {LEGAL_CONFIG.brandName}
           </p>
         </div>
 
