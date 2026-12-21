@@ -27,6 +27,8 @@ import {
 } from "./types";
 import { isRazorpayConfigured } from "./razorpay";
 import { buildUpiPaymentLink } from "./upi";
+import { invalidateStorefrontCache } from "./cache-invalidate";
+import { computeProductTotalBaseStock } from "./inventory-rules";
 
 const DATA_DIR = path.join(process.cwd(), ".data");
 const ORDERS_FILE = path.join(DATA_DIR, "orders.json");
@@ -154,7 +156,7 @@ async function ensureSeededIfEmpty(): Promise<void> {
   return dbSeedPromise;
 }
 
-function mapDbTenant(row: {
+export function mapDbTenant(row: {
   id: string;
   slug: string;
   businessName: string;
@@ -325,9 +327,10 @@ export async function getTenantBySlug(slug: string): Promise<StoreTenant | null>
   return mapDbTenant(row);
 }
 
-function mapDbProduct(p: {
+export function mapDbProduct(p: {
   id: string;
   tenantId: string;
+  zionaPosProductId?: string | null;
   name: string;
   brand: string;
   category: string;
@@ -348,18 +351,22 @@ function mapDbProduct(p: {
   emoji: string;
   imageUrl: string | null;
   bgTint: string;
+  isActive?: boolean;
   variants: {
     id: string;
     label: string;
     quantityMultiplier: number;
+    costPrice?: number;
     mrp: number;
     sellingPrice: number;
     stockCount: number;
+    lowStockThreshold?: number;
   }[];
 }): GroceryProduct {
   return {
     id: p.id,
     tenantId: p.tenantId,
+    zionaPosProductId: p.zionaPosProductId ?? undefined,
     name: p.name,
     brand: p.brand,
     category: p.category,
@@ -380,13 +387,16 @@ function mapDbProduct(p: {
     emoji: p.emoji,
     imageUrl: p.imageUrl ?? undefined,
     bgTint: p.bgTint,
+    isActive: p.isActive ?? true,
     variants: p.variants.map((v) => ({
       id: v.id,
       label: v.label,
       quantityMultiplier: v.quantityMultiplier,
+      costPrice: v.costPrice ?? 0,
       mrp: v.mrp,
       sellingPrice: v.sellingPrice,
       stockCount: v.stockCount,
+      lowStockThreshold: v.lowStockThreshold ?? 5,
     })),
   };
 }
@@ -780,6 +790,15 @@ export async function createOnlineOrder(input: {
       const products = rows.map(mapDbProduct);
 
       const resolvedItems: OnlineOrder["items"] = [];
+      const stockMovements: {
+        productId: string;
+        variantId: string;
+        productName: string;
+        variantLabel: string;
+        quantity: number;
+        previousStock: number;
+        newStock: number;
+      }[] = [];
       let mrpTotal = 0;
       let itemsTotal = 0;
 
@@ -807,6 +826,16 @@ export async function createOnlineOrder(input: {
             `Only ${Math.max(0, variant.stockCount)} packs left for ${product.name} (${variant.label})`
           );
         }
+
+        stockMovements.push({
+          productId: product.id,
+          variantId: variant.id,
+          productName: product.name,
+          variantLabel: variant.label,
+          quantity: reqItem.quantity,
+          previousStock: variant.stockCount,
+          newStock: variant.stockCount - reqItem.quantity,
+        });
 
         const lineTotal = roundMoney(variant.sellingPrice * reqItem.quantity);
         mrpTotal = roundMoney(mrpTotal + variant.mrp * reqItem.quantity);
@@ -854,7 +883,7 @@ export async function createOnlineOrder(input: {
             })
           : null;
 
-      return tx.onlineOrder.create({
+      const orderRow = await tx.onlineOrder.create({
         data: {
           orderNumber,
           tenantId: tenant.id,
@@ -896,8 +925,40 @@ export async function createOnlineOrder(input: {
         },
         include: { items: true },
       });
+
+      await tx.stockMovement.createMany({
+        data: stockMovements.map((m) => ({
+          tenantId: tenant.id,
+          productId: m.productId,
+          variantId: m.variantId,
+          productName: m.productName,
+          variantLabel: m.variantLabel,
+          type: "ORDER_OUT",
+          quantityDelta: -m.quantity,
+          previousStock: m.previousStock,
+          newStock: m.newStock,
+          referenceType: "ORDER",
+          referenceId: orderRow.id,
+          notes: `Online order ${orderNumber}`,
+          createdBy: "CUSTOMER",
+        })),
+      });
+
+      for (const pid of productIds) {
+        const latestVariants = await tx.packVariant.findMany({
+          where: { productId: pid },
+          select: { stockCount: true, quantityMultiplier: true },
+        });
+        await tx.groceryProduct.update({
+          where: { id: pid },
+          data: { currentStock: computeProductTotalBaseStock(latestVariants) },
+        });
+      }
+
+      return orderRow;
     }, DEFAULT_TX_OPTIONS);
 
+    invalidateStorefrontCache();
     return { order: mapDbOrder(created) };
   } catch (err) {
     if (err instanceof OrderValidationError) {
@@ -984,10 +1045,45 @@ export async function updateOrderStatus(
         const sortedItems = [...current.items].sort((a, b) =>
           a.variantId.localeCompare(b.variantId)
         );
+        const affectedProductIds = new Set<string>();
         for (const item of sortedItems) {
-          await tx.packVariant.updateMany({
-            where: { id: item.variantId },
-            data: { stockCount: { increment: item.quantity } },
+          const updatedVariant = await tx.packVariant
+            .update({
+              where: { id: item.variantId },
+              data: { stockCount: { increment: item.quantity } },
+              select: { stockCount: true },
+            })
+            .catch(() => null);
+
+          if (updatedVariant) {
+            affectedProductIds.add(item.productId);
+            await tx.stockMovement.create({
+              data: {
+                tenantId: current.tenantId,
+                productId: item.productId,
+                variantId: item.variantId,
+                productName: item.name,
+                variantLabel: item.variantLabel,
+                type: "ORDER_CANCEL_IN",
+                quantityDelta: item.quantity,
+                previousStock: updatedVariant.stockCount - item.quantity,
+                newStock: updatedVariant.stockCount,
+                referenceType: "ORDER",
+                referenceId: current.id,
+                notes: `Restocked from cancelled order ${current.orderNumber}`,
+                createdBy: "STAFF",
+              },
+            });
+          }
+        }
+        for (const pid of Array.from(affectedProductIds)) {
+          const latestVariants = await tx.packVariant.findMany({
+            where: { productId: pid },
+            select: { stockCount: true, quantityMultiplier: true },
+          });
+          await tx.groceryProduct.update({
+            where: { id: pid },
+            data: { currentStock: computeProductTotalBaseStock(latestVariants) },
           });
         }
       }
@@ -999,6 +1095,9 @@ export async function updateOrderStatus(
       return refreshed!;
     }, DEFAULT_TX_OPTIONS);
 
+    if (nextStatus === "CANCELLED") {
+      invalidateStorefrontCache();
+    }
     return { order: mapDbOrder(updated) };
   } catch (err) {
     if (err instanceof OrderValidationError) {

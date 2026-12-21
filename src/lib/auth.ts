@@ -258,3 +258,33 @@ export function canAccessOrder(params: {
 
   return false;
 }
+
+export function isZionaPosSyncConfigured(): boolean {
+  const secret = process.env.ZIONAPOS_SYNC_SECRET?.trim();
+  return Boolean(secret && secret.length >= 16);
+}
+
+/**
+ * Verifies incoming ZionaPOS machine-to-machine sync requests.
+ * Fails closed if ZIONAPOS_SYNC_SECRET is missing or shorter than 16 chars.
+ */
+export function verifyZionaPosSyncToken(authHeaderOrSecret?: string | null): {
+  ok: boolean;
+  misconfigured?: boolean;
+} {
+  const expected = process.env.ZIONAPOS_SYNC_SECRET?.trim();
+  if (!expected || expected.length < 16) {
+    return { ok: false, misconfigured: true };
+  }
+  if (!authHeaderOrSecret) {
+    return { ok: false };
+  }
+  const raw = authHeaderOrSecret.trim();
+  const token = raw.toLowerCase().startsWith("bearer ")
+    ? raw.slice(7).trim()
+    : raw;
+  if (!token) {
+    return { ok: false };
+  }
+  return { ok: timingSafeEqualStr(token, expected) };
+}

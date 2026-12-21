@@ -39,6 +39,22 @@ enum PaymentState {
   FAILED
 }
 
+enum PurchasePaymentStatus {
+  PAID
+  CREDIT
+  PARTIAL
+}
+
+enum StockMovementType {
+  PURCHASE_IN
+  ORDER_OUT
+  ORDER_CANCEL_IN
+  ADJUSTMENT_IN
+  ADJUSTMENT_OUT
+  WASTAGE_OUT
+  POS_SYNC
+}
+
 model StoreTenant {
   id                  String   @id
   slug                String   @unique
@@ -67,8 +83,11 @@ model StoreTenant {
   createdAt           DateTime @default(now())
   updatedAt           DateTime @updatedAt
 
-  products GroceryProduct[]
-  orders   OnlineOrder[]
+  products         GroceryProduct[]
+  orders           OnlineOrder[]
+  suppliers        Supplier[]
+  purchases        PurchaseInvoice[]
+  stockMovements   StockMovement[]
 
   @@map("store_tenants")
 }
@@ -115,9 +134,11 @@ model PackVariant {
   productId          String
   label              String
   quantityMultiplier Float  @default(1)
+  costPrice          Float  @default(0)
   mrp                Float
   sellingPrice       Float
   stockCount         Int    @default(0)
+  lowStockThreshold  Int    @default(5)
   sortOrder          Int    @default(0)
 
   product GroceryProduct @relation(fields: [productId], references: [id], onDelete: Cascade)
@@ -187,4 +208,96 @@ model OnlineOrderItem {
 
   @@index([orderId])
   @@map("online_order_items")
+}
+
+model Supplier {
+  id        String   @id @default(cuid())
+  tenantId  String
+  name      String
+  phone     String?
+  gstin     String?
+  address   String?
+  notes     String?
+  isActive  Boolean  @default(true)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  tenant    StoreTenant       @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  purchases PurchaseInvoice[]
+
+  @@unique([tenantId, name])
+  @@index([tenantId])
+  @@map("suppliers")
+}
+
+model PurchaseInvoice {
+  id            String                @id @default(cuid())
+  tenantId      String
+  supplierId    String?
+  supplierName  String
+  supplierGstin String?
+  invoiceNumber String
+  invoiceDate   DateTime              @default(now())
+  subtotal      Float
+  gstTotal      Float
+  grandTotal    Float
+  paymentStatus PurchasePaymentStatus @default(PAID)
+  notes         String?
+  createdAt     DateTime              @default(now())
+  updatedAt     DateTime              @updatedAt
+
+  tenant   StoreTenant    @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  supplier Supplier?      @relation(fields: [supplierId], references: [id], onDelete: SetNull)
+  items    PurchaseItem[]
+
+  @@unique([tenantId, invoiceNumber])
+  @@index([tenantId, invoiceDate])
+  @@map("purchase_invoices")
+}
+
+model PurchaseItem {
+  id              String @id @default(cuid())
+  purchaseId      String
+  productId       String
+  variantId       String
+  productName     String
+  variantLabel    String
+  quantity        Int
+  costPrice       Float
+  gstRate         Float  @default(0)
+  gstAmount       Float  @default(0)
+  lineTotal       Float
+  newMrp          Float?
+  newSellingPrice Float?
+
+  purchase PurchaseInvoice @relation(fields: [purchaseId], references: [id], onDelete: Cascade)
+
+  @@index([purchaseId])
+  @@index([variantId])
+  @@map("purchase_items")
+}
+
+model StockMovement {
+  id            String            @id @default(cuid())
+  tenantId      String
+  productId     String
+  variantId     String
+  productName   String
+  variantLabel  String
+  type          StockMovementType
+  quantityDelta Int
+  previousStock Int
+  newStock      Int
+  unitCost      Float?
+  referenceType String?
+  referenceId   String?
+  notes         String?
+  createdBy     String            @default("STAFF")
+  createdAt     DateTime          @default(now())
+
+  tenant StoreTenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+
+  @@index([tenantId, createdAt])
+  @@index([variantId, createdAt])
+  @@map("stock_movements")
 }

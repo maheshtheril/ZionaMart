@@ -9,7 +9,13 @@ import {
   verifyOrderAccessToken,
   verifyShopPasscode,
   verifyStaffSessionToken,
+  verifyZionaPosSyncToken,
 } from "../src/lib/auth";
+import {
+  calculatePurchaseLineTotals,
+  computeProductTotalBaseStock,
+  parseCatalogCsv,
+} from "../src/lib/inventory-rules";
 import {
   canTransitionOrderStatus,
   generateOrderNumber,
@@ -214,4 +220,52 @@ test("verifyRazorpayWebhookSignature validates raw webhook payload signature", (
     }),
     false
   );
+});
+
+test("calculatePurchaseLineTotals computes GST and line total accurately", () => {
+  const res = calculatePurchaseLineTotals({
+    quantity: 12,
+    costPrice: 82.5,
+    gstRate: 5,
+  });
+  assert.equal(res.taxableAmount, 990);
+  assert.equal(res.gstAmount, 49.5);
+  assert.equal(res.lineTotal, 1039.5);
+});
+
+test("computeProductTotalBaseStock sums pack quantities into base units", () => {
+  const total = computeProductTotalBaseStock([
+    { stockCount: 10, quantityMultiplier: 0.5 },
+    { stockCount: 4, quantityMultiplier: 5 },
+  ]);
+  assert.equal(total, 25);
+});
+
+test("parseCatalogCsv parses valid rows and catches sellingPrice > mrp errors", () => {
+  const csv = [
+    "name,brand,category,variantLabel,quantityMultiplier,baseUnit,costPrice,mrp,sellingPrice,stockCount,gstRate",
+    'Palakkadan Matta Rice,Nirapara,"Staples, Rice & Dal",5 kg,5,KG,260,340,310,20,5',
+    "Bad Item,Test,Dairy & Bakery,1 Pack,1,PCS,50,80,95,5,5",
+  ].join("\n");
+  const { rows, errors } = parseCatalogCsv(csv);
+  assert.equal(rows.length, 1);
+  assert.equal(rows[0].name, "Palakkadan Matta Rice");
+  assert.equal(rows[0].stockCount, 20);
+  assert.equal(errors.length, 1);
+});
+
+test("verifyZionaPosSyncToken fails closed when unconfigured and accepts valid Bearer token", () => {
+  const prev = process.env.ZIONAPOS_SYNC_SECRET;
+  delete process.env.ZIONAPOS_SYNC_SECRET;
+  assert.equal(verifyZionaPosSyncToken("Bearer anything").misconfigured, true);
+
+  process.env.ZIONAPOS_SYNC_SECRET = "zionapos-sync-secret-at-least-16";
+  assert.equal(verifyZionaPosSyncToken("Bearer zionapos-sync-secret-at-least-16").ok, true);
+  assert.equal(verifyZionaPosSyncToken("Bearer wrong-secret").ok, false);
+
+  if (prev !== undefined) {
+    process.env.ZIONAPOS_SYNC_SECRET = prev;
+  } else {
+    delete process.env.ZIONAPOS_SYNC_SECRET;
+  }
 });

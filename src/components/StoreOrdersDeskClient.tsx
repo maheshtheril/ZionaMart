@@ -1,21 +1,37 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
 import {
   AlertCircle,
   ArrowLeft,
   BadgeCheck,
+  Boxes,
   CheckCircle2,
+  ClipboardList,
+  History,
   Lock,
   LogOut,
   Package,
+  Receipt,
   RefreshCw,
+  Settings,
   Store,
   Truck,
   XCircle,
 } from "lucide-react";
-import { OnlineOrder, OrderStatus, StoreTenant } from "@/lib/types";
+import {
+  AdminOverviewStats,
+  OnlineOrder,
+  OrderStatus,
+  StoreTenant,
+} from "@/lib/types";
+import { InventoryManagerPanel } from "./admin/InventoryManagerPanel";
+import { PurchasesPanel } from "./admin/PurchasesPanel";
+import { StockLedgerPanel } from "./admin/StockLedgerPanel";
+import { StoreSettingsPanel } from "./admin/StoreSettingsPanel";
+
+type AdminTab = "orders" | "inventory" | "purchases" | "ledger" | "settings";
 
 interface StoreOrdersDeskClientProps {
   tenant: StoreTenant;
@@ -24,10 +40,13 @@ interface StoreOrdersDeskClientProps {
 }
 
 export function StoreOrdersDeskClient({
-  tenant,
+  tenant: initialTenant,
   initialOrders,
   initialAuthenticated,
 }: StoreOrdersDeskClientProps) {
+  const [tenant, setTenant] = useState<StoreTenant>(initialTenant);
+  const [activeTab, setActiveTab] = useState<AdminTab>("orders");
+  const [stats, setStats] = useState<AdminOverviewStats | null>(null);
   const [authenticated, setAuthenticated] = useState(initialAuthenticated);
   const [passcode, setPasscode] = useState("");
   const [authBusy, setAuthBusy] = useState(false);
@@ -37,6 +56,36 @@ export function StoreOrdersDeskClient({
   const [busyId, setBusyId] = useState<string | null>(null);
   const [refreshing, setRefreshing] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
+
+  const handleAuthExpired = useCallback(() => {
+    setAuthenticated(false);
+    setOrders([]);
+  }, []);
+
+  const refreshOverview = useCallback(async () => {
+    try {
+      const res = await fetch(`/api/stores/${tenant.slug}/admin/overview`, {
+        cache: "no-store",
+      });
+      if (res.status === 401) {
+        handleAuthExpired();
+        return;
+      }
+      const data = await res.json();
+      if (res.ok && data.success) {
+        setStats(data.stats);
+        if (data.tenant) setTenant(data.tenant);
+      }
+    } catch {
+      // Ignore silent overview refresh failures
+    }
+  }, [tenant.slug, handleAuthExpired]);
+
+  useEffect(() => {
+    if (authenticated) {
+      void refreshOverview();
+    }
+  }, [authenticated, refreshOverview]);
 
   const refreshOrders = async () => {
     setRefreshing(true);
@@ -80,7 +129,7 @@ export function StoreOrdersDeskClient({
       }
       setPasscode("");
       setAuthenticated(true);
-      await refreshOrders();
+      await Promise.all([refreshOrders(), refreshOverview()]);
     } catch {
       setAuthError("Network error while signing in");
     } finally {
@@ -145,8 +194,8 @@ export function StoreOrdersDeskClient({
           </div>
 
           <p className="mt-3 text-xs text-slate-600">
-            Enter your store staff passcode to manage incoming orders and
-            delivery status.
+            Enter your store staff passcode to manage orders, inventory, GST
+            purchases, stock ledger, and store settings.
           </p>
 
           {authError && (
@@ -177,7 +226,7 @@ export function StoreOrdersDeskClient({
               disabled={authBusy}
               className="w-full rounded-xl bg-slate-900 px-4 py-2.5 text-xs font-extrabold text-white hover:bg-slate-800 disabled:opacity-50"
             >
-              {authBusy ? "Verifying..." : "Open Order Desk"}
+              {authBusy ? "Verifying..." : "Open Store Admin Portal"}
             </button>
           </form>
 
@@ -198,12 +247,12 @@ export function StoreOrdersDeskClient({
   return (
     <div className="min-h-screen bg-slate-100 pb-16">
       <header className="border-b border-slate-200 bg-slate-900 text-white">
-        <div className="mx-auto flex max-w-5xl flex-wrap items-center justify-between gap-3 px-4 py-4">
+        <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-3 px-4 py-4">
           <div>
             <div className="flex items-center gap-2">
               <Store className="h-4 w-4 text-lime-400" />
               <span className="text-xs font-bold uppercase tracking-wider text-lime-400">
-                Shopkeeper Order Desk
+                Store Admin &amp; Operations Portal
               </span>
             </div>
             <h1 className="mt-0.5 text-lg font-extrabold">
@@ -214,7 +263,10 @@ export function StoreOrdersDeskClient({
           <div className="flex items-center gap-2">
             <button
               type="button"
-              onClick={refreshOrders}
+              onClick={() => {
+                void refreshOrders();
+                void refreshOverview();
+              }}
               className="inline-flex items-center gap-1.5 rounded-xl bg-white/10 px-3 py-2 text-xs font-bold hover:bg-white/20"
             >
               <RefreshCw
@@ -239,17 +291,107 @@ export function StoreOrdersDeskClient({
             </button>
           </div>
         </div>
+
+        {/* Portal Navigation Tabs */}
+        <div className="mx-auto max-w-6xl px-4">
+          <nav className="flex gap-1 overflow-x-auto pb-2 text-xs font-bold">
+            {(
+              [
+                {
+                  id: "orders",
+                  label: `Orders (${orders.length})`,
+                  icon: ClipboardList,
+                },
+                {
+                  id: "inventory",
+                  label: stats
+                    ? `Inventory (${stats.activeProducts})`
+                    : "Inventory & Catalog",
+                  icon: Boxes,
+                },
+                {
+                  id: "purchases",
+                  label: "Purchases (Stock-In)",
+                  icon: Receipt,
+                },
+                {
+                  id: "ledger",
+                  label: "Stock Ledger",
+                  icon: History,
+                },
+                {
+                  id: "settings",
+                  label: "Store & ZionaPOS",
+                  icon: Settings,
+                },
+              ] as const
+            ).map((tab) => {
+              const Icon = tab.icon;
+              const active = activeTab === tab.id;
+              return (
+                <button
+                  key={tab.id}
+                  type="button"
+                  onClick={() => setActiveTab(tab.id)}
+                  className={`inline-flex shrink-0 items-center gap-1.5 rounded-xl px-3.5 py-2 transition-colors ${
+                    active
+                      ? "bg-white text-slate-900 shadow-xs"
+                      : "text-slate-300 hover:bg-white/10 hover:text-white"
+                  }`}
+                >
+                  <Icon className="h-3.5 w-3.5" />
+                  {tab.label}
+                </button>
+              );
+            })}
+          </nav>
+        </div>
       </header>
 
-      <main className="mx-auto max-w-5xl px-4 pt-6">
-        {actionError && (
-          <div className="mb-4 flex items-start gap-2 rounded-2xl border border-rose-200 bg-rose-50 p-3.5 text-xs font-semibold text-rose-800">
-            <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
-            <span>{actionError}</span>
-          </div>
+      <main className="mx-auto max-w-6xl px-4 pt-6">
+        {activeTab === "inventory" && (
+          <InventoryManagerPanel
+            tenantSlug={tenant.slug}
+            stats={stats}
+            onRefreshOverview={refreshOverview}
+            onAuthExpired={handleAuthExpired}
+          />
         )}
 
-        {orders.length === 0 ? (
+        {activeTab === "purchases" && (
+          <PurchasesPanel
+            tenantSlug={tenant.slug}
+            onPurchaseSaved={refreshOverview}
+            onAuthExpired={handleAuthExpired}
+          />
+        )}
+
+        {activeTab === "ledger" && (
+          <StockLedgerPanel
+            tenantSlug={tenant.slug}
+            onAuthExpired={handleAuthExpired}
+          />
+        )}
+
+        {activeTab === "settings" && (
+          <StoreSettingsPanel
+            tenant={tenant}
+            zionaPosSyncConfigured={stats?.zionaPosSyncConfigured ?? false}
+            onTenantUpdated={(updated) => setTenant(updated)}
+            onAuthExpired={handleAuthExpired}
+          />
+        )}
+
+        {activeTab === "orders" && (
+          <>
+            {actionError && (
+              <div className="mb-4 flex items-start gap-2 rounded-2xl border border-rose-200 bg-rose-50 p-3.5 text-xs font-semibold text-rose-800">
+                <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
+                <span>{actionError}</span>
+              </div>
+            )}
+
+            {orders.length === 0 ? (
           <div className="rounded-2xl border border-slate-200 bg-white p-12 text-center shadow-xs">
             <p className="text-4xl">🛎️</p>
             <h2 className="mt-3 text-base font-extrabold text-slate-900">
@@ -434,6 +576,8 @@ export function StoreOrdersDeskClient({
               );
             })}
           </div>
+        )}
+          </>
         )}
       </main>
     </div>

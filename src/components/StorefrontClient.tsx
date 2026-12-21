@@ -603,27 +603,43 @@ export function StorefrontClient({
             </div>
           ) : items.length === 0 ? (
             <div className="rounded-2xl border border-dashed border-slate-300 bg-white p-12 text-center">
-              <p className="text-3xl">🔍</p>
+              <p className="text-3xl">
+                {totalCount === 0 && !searchQuery && selectedCategory === "All"
+                  ? "🛒"
+                  : "🔍"}
+              </p>
               <h3 className="mt-2 text-base font-bold text-slate-800">
-                No matching items found
+                {totalCount === 0 && !searchQuery && selectedCategory === "All"
+                  ? "Fresh inventory is being stocked"
+                  : "No matching items found"}
               </h3>
               <p className="mt-1 text-xs text-slate-500">
-                Try clearing your filters or searching e.g. &ldquo;rice&rdquo;,
-                &ldquo;biscuit&rdquo;, &ldquo;milk&rdquo;, or &ldquo;shampoo&rdquo;.
+                {totalCount === 0 && !searchQuery && selectedCategory === "All"
+                  ? "Store staff can add real products, upload CSV, or record GST purchases in the Store Admin Portal."
+                  : "Try clearing your filters or searching e.g. \u201crice\u201d, \u201cbiscuit\u201d, \u201cmilk\u201d, or \u201cshampoo\u201d."}
               </p>
-              <button
-                type="button"
-                onClick={() => {
-                  setSearchQuery("");
-                  setDebouncedQuery("");
-                  setSelectedCategory("All");
-                  setOnlyOrganic(false);
-                  setOnlyDeals(false);
-                }}
-                className="mt-4 rounded-xl bg-slate-900 px-4 py-2 text-xs font-bold text-white"
-              >
-                Reset Filters
-              </button>
+              {totalCount === 0 && !searchQuery && selectedCategory === "All" ? (
+                <Link
+                  href={`/${tenant.slug}/store-orders`}
+                  className="mt-4 inline-flex items-center gap-1.5 rounded-xl bg-slate-900 px-4 py-2 text-xs font-bold text-white"
+                >
+                  Open Store Admin Portal
+                </Link>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSearchQuery("");
+                    setDebouncedQuery("");
+                    setSelectedCategory("All");
+                    setOnlyOrganic(false);
+                    setOnlyDeals(false);
+                  }}
+                  className="mt-4 rounded-xl bg-slate-900 px-4 py-2 text-xs font-bold text-white"
+                >
+                  Reset Filters
+                </button>
+              )}
             </div>
           ) : (
             <>
